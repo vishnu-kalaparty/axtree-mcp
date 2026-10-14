@@ -35,18 +35,19 @@ enum AXReader {
 
     /// Chromium/Electron build their tree a moment after it is first requested, so a
     /// near-empty first read is retried briefly.
-    static func read(pid: pid_t, mode: ReadMode, refs: RefTable? = nil, maxChars: Int = 14_000) -> Result? {
-        var r = readOnce(pid: pid, mode: mode, refs: refs, maxChars: maxChars)
+    /// `index`: also note each text element and its words, so spoken words can be found on screen (spoken output).
+    static func read(pid: pid_t, mode: ReadMode, refs: RefTable? = nil, index: TextIndex? = nil, maxChars: Int = 14_000) -> Result? {
+        var r = readOnce(pid: pid, mode: mode, refs: refs, index: index, maxChars: maxChars)
         var tries = 0
         while (r?.nodes ?? 0) < 40 && (r?.text.count ?? 0) < 80 && tries < 4 {
             Thread.sleep(forTimeInterval: 0.35)
-            r = readOnce(pid: pid, mode: mode, refs: refs, maxChars: maxChars)
+            r = readOnce(pid: pid, mode: mode, refs: refs, index: index, maxChars: maxChars)
             tries += 1
         }
         return r
     }
 
-    private static func readOnce(pid: pid_t, mode: ReadMode, refs: RefTable?, maxChars: Int) -> Result? {
+    private static func readOnce(pid: pid_t, mode: ReadMode, refs: RefTable?, index: TextIndex?, maxChars: Int) -> Result? {
         guard trusted else { return nil }
         refs?.begin(pid: pid)
         let app = AXUIElementCreateApplication(pid)
@@ -64,6 +65,7 @@ enum AXReader {
         guard let win = (focused.map { area($0) >= 300 * 250 } ?? false) ? focused : windows.max(by: { area($0) < area($1) }) ?? focused
         else { return nil }
         let winFrame = frame(win)
+        index?.reset(pid: pid, window: win)
         var out: [String] = []
         var chars = 0, nodes = 0, secure = false, truncated = false
         let deadline = Date().addingTimeInterval(2.0)
@@ -95,7 +97,7 @@ enum AXReader {
             let label = !title.isEmpty ? title : !desc.isEmpty ? desc : ""
             switch role {
             case "AXStaticText":
-                if mode == .text { add(value.isEmpty ? label : value) }
+                if mode == .text { add(value.isEmpty ? label : value); if !value.isEmpty { index?.add(el, value) } }
                 return
             case "AXHeading":
                 let t = label.isEmpty ? collectText(children) : label
@@ -110,6 +112,7 @@ enum AXReader {
                 return
             case "AXTextField", "AXTextArea", "AXComboBox", "AXSearchField":
                 let shown = mode == .text ? String(value.prefix(600)) : ""
+                if mode == .text, role == "AXTextArea" { index?.add(el, String(value.prefix(4000))) }
                 add("[field\(ref(el, "field", label.isEmpty ? "field" : label))\(label.isEmpty ? "" : " " + label)] \(shown)")
                 return
             case "AXImage":                       // icons and files (Finder, desktops): named so they can be dragged
