@@ -43,3 +43,33 @@ struct FrontApp {
 }
 
 enum ReadMode: String { case text, outline }
+
+extension FrontApp {
+    /// Browsers: their page address goes along with the title (scheme, host and path; no query).
+    static let browsers: Set<String> = ["company.thebrowser.dia", "company.thebrowser.Browser", "com.google.Chrome",
+                                        "com.apple.Safari", "org.mozilla.firefox", "com.microsoft.edgemac",
+                                        "com.brave.Browser", "com.operasoftware.Opera", "com.vivaldi.Vivaldi"]
+
+    /// The address of the page in the focused browser window, from its web area (no screen read).
+    static func pageURL(pid: pid_t) -> String? {
+        guard AXIsProcessTrusted() else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.4)
+        guard let win: AXUIElement = AXReader.attr(app, kAXFocusedWindowAttribute) else { return nil }
+        var queue: [(AXUIElement, Int)] = [(win, 0)], seen = 0
+        while !queue.isEmpty, seen < 400 {
+            let (el, depth) = queue.removeFirst()
+            seen += 1
+            if (AXReader.attr(el, kAXRoleAttribute) as String?) == "AXWebArea" {
+                guard let u: URL = AXReader.attr(el, kAXURLAttribute), var c = URLComponents(url: u, resolvingAgainstBaseURL: false),
+                      ["http", "https"].contains(c.scheme ?? "") else { return nil }
+                c.query = nil; c.fragment = nil; c.user = nil; c.password = nil
+                return c.string
+            }
+            if depth < 10, let kids: [AXUIElement] = AXReader.attr(el, kAXChildrenAttribute) {
+                queue += kids.map { ($0, depth + 1) }
+            }
+        }
+        return nil
+    }
+}
