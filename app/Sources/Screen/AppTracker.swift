@@ -38,8 +38,21 @@ enum AppTracker {
             return apps.first { $0.localizedName?.lowercased() == n || $0.bundleIdentifier?.lowercased() == n }
                 ?? apps.first { ($0.localizedName?.lowercased() ?? "").hasPrefix(n) }
         }
-        guard let last, let a = NSRunningApplication(processIdentifier: last), !a.isTerminated else { return nil }
-        return a
+        if let last, let a = NSRunningApplication(processIdentifier: last), !a.isTerminated { return a }
+        return topWindowApp()          // no switch seen yet (just started) or it quit: the frontmost window's app
+    }
+
+    /// The app owning the frontmost normal window, terminals and the host app aside (window order needs no permission).
+    private static func topWindowApp() -> NSRunningApplication? {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return nil }
+        for w in windows where (w[kCGWindowLayer as String] as? Int) == 0 {
+            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
+                  let a = NSRunningApplication(processIdentifier: pid), a.activationPolicy == .regular,
+                  !hosts.contains(a.bundleIdentifier ?? "") else { continue }
+            return a
+        }
+        return nil
     }
 
     /// The names of the apps a session can name (for a helpful error).
