@@ -3,8 +3,8 @@ import ApplicationServices
 
 /// Change notices from an app, for knowing when a page has stopped changing after an action. One observer per app
 /// pid, made on first use and removed when the app quits; nothing runs at rest (the notices arrive on the main run loop).
-final class ScreenEvents: @unchecked Sendable {
-    static let shared = ScreenEvents()
+@_spi(Raw) public final class ScreenEvents: @unchecked Sendable {
+    public static let shared = ScreenEvents()
     private static let names = [kAXValueChangedNotification, kAXFocusedUIElementChangedNotification, "AXLayoutChanged",
                                 kAXCreatedNotification, kAXUIElementDestroyedNotification, "AXLoadComplete"]
     private let lock = NSLock()
@@ -13,7 +13,7 @@ final class ScreenEvents: @unchecked Sendable {
     private var quitWatch: NSObjectProtocol?
 
     /// Watching `pid` (started now if not yet); false when the app gives no observer.
-    func watch(_ pid: pid_t) -> Bool {
+    public func watch(_ pid: pid_t) -> Bool {
         lock.lock(); defer { lock.unlock() }
         if observers[pid] != nil { return true }
         var obs: AXObserver?
@@ -35,7 +35,7 @@ final class ScreenEvents: @unchecked Sendable {
     }
 
     /// When the last notice from `pid` came (system uptime seconds), 0 before any.
-    func lastEvent(_ pid: pid_t) -> Double { lock.lock(); defer { lock.unlock() }; return last[pid] ?? 0 }
+    public func lastEvent(_ pid: pid_t) -> Double { lock.lock(); defer { lock.unlock() }; return last[pid] ?? 0 }
 
     private func stamp(_ pid: pid_t) { lock.lock(); last[pid] = ProcessInfo.processInfo.systemUptime; lock.unlock() }
 

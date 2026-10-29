@@ -1,33 +1,17 @@
 import AppKit
-
-/// What the screen tools need from the host: cards and their answers, notes, the status text, the navigate
-/// spotlight, and the spoken explain. The host's chat is the one conformer.
-@MainActor
-protocol ScreenUI: AnyObject {
-    func ask(_ card: AskCard) async -> String          // a card, queued; the key of the option picked
-    func note(_ text: String)                          // a note line in the chat
-    func setStatus(_ state: String, _ kind: String)    // the read meter's text
-    func setBusy(_ busy: Bool)
-    func spotlight(_ frame: CGRect) -> Bool            // false when nothing showed (host closed)
-    func pointer(_ on: Bool)                           // a pointer gesture runs: the host lets clicks through
-    func waitStep() async                              // stop after each point (spoken output)
-    func blip()                                        // a soft blip: the answer was no
-    var spokenTurn: Bool { get }                         // the turn in progress is spoken
-    func explain(_ index: TextIndex)                   // a spoken read's text, for the explain frame
-    func didRead(_ mode: String, tokens: Int, ms: Int) // what the turn's last read cost, for the metrics
-}
+import ScreenRules
 
 /// The screen skill: the tools Claude calls to read and act on the app in front (`read_window`, `act`, `key`,
 /// `screenshot`, `open_url`), for the host's chat and for the add-on's sessions alike, with the same asks.
 @MainActor
-final class ScreenTools {
-    unowned let ui: ScreenUI
-    init(ui: ScreenUI) { self.ui = ui }
+public final class ScreenTools {
+    unowned let host: ScreenHost
+    public init(host: ScreenHost) { self.host = host }
 
     /// The "screen" add-on: a tool call from another Claude Code session (terminal or background), on the app
     /// the user used last before the terminal or the one it names. Same tools and the same asks as the host's
     /// own; act and key bring that app forward first, so keys and the pointer land in it.
-    func runAddon(_ name: String, _ args: [String: Any], scope: ToolScope) async -> ClaudeSession.ToolResult {
+    public func runAddon(_ name: String, _ args: [String: Any], scope: ToolScope) async -> ToolResult {
         if name == "open_url" { return await run(name, args, app: nil, scope: scope) }
         let named = (args["app"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         guard let target = AppTracker.target(named: named) else {
@@ -45,21 +29,21 @@ final class ScreenTools {
     }
 
     /// A card in the host; for the add-on it says who's asking.
-    private func askUser(_ card: AskCard, _ scope: ToolScope) async -> String {
-        guard scope.addon else { return await ui.ask(card) }
+    func askUser(_ card: ScreenAsk, _ scope: ToolScope) async -> String {
+        guard scope.addon else { return await host.ask(card) }
         var c = card
         c.detail += " · asked by Claude Code in the terminal"
-        return await ui.ask(c)
+        return await host.ask(c)
     }
 
     /// A note in the host's chat, or for the add-on, back to the session with the tool's result.
-    private func note(_ text: String, _ scope: ToolScope) {
+    func note(_ text: String, _ scope: ToolScope) {
         if scope.addon { scope.notes.append(text); return }
-        ui.note(text)
+        host.note(text)
     }
 
     /// One tool call on `target` (the host's front app, or the add-on's app), with its scope's names and read cache.
-    func run(_ name: String, _ args: [String: Any], app target: FrontApp?, scope: ToolScope) async -> ClaudeSession.ToolResult {
+    public func run(_ name: String, _ args: [String: Any], app target: FrontApp?, scope: ToolScope) async -> ToolResult {
         if name == "open_url" {         // needs no app in front of the host; the page in front is what it is compared with
             let front = target ?? AppTracker.target(named: nil).map { FrontApp($0) }
             return await openURL(args, front: front, scope: scope)
@@ -94,7 +78,7 @@ final class ScreenTools {
     }
 
     /// Terminals run Claude Code: nothing is typed or clicked in them, even when the call names one.
-    private static func hostRefusal(_ bundleID: String) -> ClaudeSession.ToolResult? {
+    private static func hostRefusal(_ bundleID: String) -> ToolResult? {
         AppTracker.hosts.contains(bundleID) ? .init(text: "The host app doesn't type or click in terminal apps. Reads are fine.", isError: true) : nil
     }
 
@@ -104,7 +88,7 @@ final class ScreenTools {
 
     /// Several steps in one call: each is checked and run as a single call is, in order; one that fails stops the list.
     /// The page is waited for only after a step that can change it, and what changed is read once, at the end.
-    private func steps(_ list: [[String: Any]], _ a: FrontApp, _ scope: ToolScope) async -> ClaudeSession.ToolResult {
+    private func steps(_ list: [[String: Any]], _ a: FrontApp, _ scope: ToolScope) async -> ToolResult {
         guard (1...12).contains(list.count) else { return .init(text: "steps takes 1 to 12 items, got \(list.count).", isError: true) }
         var lines: [String] = [], settle = false, failed = false
         let pid = a.pid
@@ -153,7 +137,7 @@ final class ScreenTools {
             var pointer = Actor.Pointer(to: nil, place: args["place"] as? String, dx: CGFloat(dxy.0), dy: CGFloat(dxy.1))
             if action == "drag_by" {       // no further than the screen the element is on is wide and tall
                 let moved = el
-                let size = await Task.detached(operation: { AXReader.frame(moved) }).value.flatMap { Screens.containing(cg: $0)?.frame.size }
+                let size = await Task.detached(operation: { AXReader.frame(moved) }).value.flatMap { host.screenSize(containing: $0) }
                 if let size {
                     pointer.dx = max(-size.width, min(size.width, pointer.dx)); pointer.dy = max(-size.height, min(size.height, pointer.dy))
                 }
@@ -165,7 +149,7 @@ final class ScreenTools {
                 pointer.to = el2
                 let target = refs.labels[to] ?? to
                 if Safety.normalize(target).range(of: #"\b(trash|bin|delete|remove)\b"#, options: .regularExpression) != nil {
-                    let choice = await askUser(AskCard(title: "Drag \(what) to \(target) in \(a.name)?", detail: "this may delete it",
+                    let choice = await askUser(ScreenAsk(title: "Drag \(what) to \(target) in \(a.name)?", detail: "this may delete it",
                                                        options: [("no", "Deny"), ("once", "Allow once ⏎")], enterKey: "once"), scope)
                     guard choice == "once" else { return Step(text: "The user declined that drag.", failed: true) }
                 }
@@ -175,18 +159,18 @@ final class ScreenTools {
             let now = el
             let live = ["press", "double_click"].contains(action) ? await Task.detached(operation: { AXReader.label(of: now) }).value : ""
             if ["press", "double_click"].contains(action), Safety.isFinal(live) || Safety.isFinal(what) {
-                let choice = await askUser(AskCard(title: "\(action == "press" ? "Click" : "Double-click") \(what) in \(a.name)?", detail: "this sends or submits · found by its label · \(ref)",
+                let choice = await askUser(ScreenAsk(title: "\(action == "press" ? "Click" : "Double-click") \(what) in \(a.name)?", detail: "this sends or submits · found by its label · \(ref)",
                                                    options: [("no", "Deny"), ("once", "Allow once ⏎")], enterKey: "once"), scope)
                 guard choice == "once" else { return Step(text: "The user declined clicking \(what).", failed: true) }
                 asked = true
             }
             if lit && !asked { try? await Task.sleep(nanoseconds: 450_000_000) }    // the ring shows first, then the action
             let moves = ["drag_to", "drag_by", "hover", "right_click", "double_click"].contains(action)
-            if moves { ui.pointer(true) }                   // The host lets the pointer through meanwhile
+            if moves { host.pointer(true) }                   // The host lets the pointer through meanwhile
             let p = pointer, target = el
             let err = await Task.detached { Actor.perform(action, on: target, text: text, pid: pid, pointer: p) }.value
-            if moves { ui.pointer(false) }
-            if err == nil && !scope.addon { await ui.waitStep() }   // stop after each point: the next step waits for you
+            if moves { host.pointer(false) }
+            if err == nil && !scope.addon { await host.waitStep() }   // stop after each point: the next step waits for you
             if let err { return Step(text: "Couldn't \(action) \(what): \(err).", failed: true) }
             let loads = ["press", "double_click", "drag_to"].contains(action)    // typing, focus and hovers load nothing
             return Step(text: "Done: \(action) \(what).", settle: loads)
@@ -208,7 +192,7 @@ final class ScreenTools {
                 } else { ask = ("", "what has focus can't be read, so this may send or submit") }
             }
             if let ask {
-                let choice = await askUser(AskCard(title: "Press \(combo)\(ask.what) in \(a.name)?", detail: ask.why,
+                let choice = await askUser(ScreenAsk(title: "Press \(combo)\(ask.what) in \(a.name)?", detail: ask.why,
                                                    options: [("no", "Deny"), ("once", "Allow once ⏎")], enterKey: "once"), scope)
                 guard choice == "once" else { return Step(text: "The user declined pressing \(combo)\(ask.what).", failed: true) }
             }
@@ -225,14 +209,14 @@ final class ScreenTools {
 
     /// Opens a web link. A link with a query or fragment, to another site than the page in front, or to this Mac or a
     /// private network asks first.
-    private func openURL(_ args: [String: Any], front: FrontApp?, scope: ToolScope) async -> ClaudeSession.ToolResult {
+    private func openURL(_ args: [String: Any], front: FrontApp?, scope: ToolScope) async -> ToolResult {
         guard let s = args["url"] as? String, let u = URL(string: s), ["http", "https"].contains(u.scheme ?? "") else {
             return .init(text: "Not a web URL.", isError: true)
         }
         let pid = front.flatMap { FrontApp.browsers.contains($0.bundleID) ? $0.pid : nil }
         let page = await Task.detached(operation: { pid.flatMap { FrontApp.pageURL(pid: $0) } }).value
         if let why = Safety.urlRisk(u, pageHost: page.flatMap { URL(string: $0)?.host }) {
-            let choice = await askUser(AskCard(title: "Open this link?", detail: s + "\n" + why, options: [("no", "Deny"), ("once", "Allow once ⏎")],
+            let choice = await askUser(ScreenAsk(title: "Open this link?", detail: s + "\n" + why, options: [("no", "Deny"), ("once", "Allow once ⏎")],
                                                enterKey: "once", mono: true), scope)
             guard choice == "once" else { return .init(text: "The user declined opening that link.", isError: true) }
         }
@@ -277,179 +261,25 @@ final class ScreenTools {
     /// Lights the element up, found by its Accessibility frame (nothing when it's off screen or the host is closed).
     func spotlight(_ el: AXUIElement) async -> Bool {
         guard let f = await Task.detached(operation: { AXReader.frame(el) }).value, f.width >= 2, f.height >= 2,
-              Screens.containing(cg: f) != nil else { return false }
-        return ui.spotlight(f)
-    }
-
-    /// One line for the step feed.
-    static func describe(_ tool: String, _ i: [String: Any], refs: RefTable) -> String {
-        func file(_ k: String) -> String { ((i[k] as? String ?? "") as NSString).lastPathComponent }
-        switch tool.replacingOccurrences(of: "mcp__axtree__", with: "") {
-        case "Read": return "Read \(file("file_path"))"
-        case "Edit", "MultiEdit": return "Edit \(file("file_path"))"
-        case "Write": return "Write \(file("file_path"))"
-        case "Grep": return "Search “\((i["pattern"] as? String ?? "").prefix(30))”"
-        case "Glob": return "Find \(i["pattern"] as? String ?? "files")"
-        case "Bash": return "Run \((i["description"] as? String) ?? String((i["command"] as? String ?? "").prefix(40)))"
-        case "Skill": return "Skill \(i["skill"] as? String ?? i["command"] as? String ?? "")"
-        case "read_window": return "Read the window (\(i["mode"] as? String ?? "text"))"
-        case "screenshot": return "Screenshot (last resort)"
-        case "act":
-            if let list = i["steps"] as? [[String: Any]] {
-                return "\(list.count) steps: " + list.prefix(3).map { describe($0["action"] as? String == "key" ? "key" : "act", $0, refs: refs) }.joined(separator: ", ")
-                    + (list.count > 3 ? " …" : "")
-            }
-            let what = refs.labels[i["ref"] as? String ?? ""] ?? (i["ref"] as? String ?? "")
-            switch i["action"] as? String ?? "press" {
-            case "drag_to": return "Drag \(what) onto \(refs.labels[i["to"] as? String ?? ""] ?? (i["to"] as? String ?? ""))"
-            case "drag_by": return "Drag \(what) by \(Int((i["dx"] as? NSNumber)?.doubleValue ?? 0)), \(Int((i["dy"] as? NSNumber)?.doubleValue ?? 0))"
-            case "right_click": return "Right-click \(what)"
-            case "double_click": return "Double-click \(what)"
-            case "set_value": return "Set \(what) to \(i["text"] as? String ?? "")"
-            case let a: return "\(a.capitalized) \(what)"
-            }
-        case "key": return "Press \(i["combo"] as? String ?? "")"
-        case "open_url": return "Open \((i["url"] as? String ?? "").prefix(50))"
-        default: return tool.replacingOccurrences(of: "mcp__", with: "")
-        }
-    }
-
-    /// What a permission card says: exactly what will happen.
-    static func card(for tool: String, _ i: [String: Any], refs: RefTable, app: String) -> (String, String) {
-        func path(_ k: String) -> String { (i[k] as? String ?? "").replacingOccurrences(of: NSHomeDirectory(), with: "~") }
-        switch tool {
-        case "Bash":
-            return ("Run a command?", (i["command"] as? String ?? "") + ((i["description"] as? String).map { "\nClaude says: \($0)" } ?? ""))
-        case "Edit", "MultiEdit":
-            return ("Edit \((path("file_path") as NSString).lastPathComponent)?", path("file_path"))
-        case "Write":
-            return ("Write \((path("file_path") as NSString).lastPathComponent)?", path("file_path") + " · \(k(tokens(i["content"] as? String ?? ""))) tokens")
-        case "Read", "Grep", "Glob":
-            return ("\(tool) outside this folder?", path("file_path").isEmpty ? path("path") : path("file_path"))
-        case _ where tool.contains("claude-in-chrome") && (i["action"] as? String) == "screenshot":
-            return ("Take a screenshot of the browser tab?", "last resort, about 1.5k tokens · text reading comes first")
-        default:
-            // "mcp__mail__send_message" → "Mail: send message", with every string field in full
-            let parts = tool.replacingOccurrences(of: "mcp__", with: "").replacingOccurrences(of: "claude_ai_", with: "")
-                .components(separatedBy: "__")
-            let name = parts.count > 1 ? "\(parts[0].replacingOccurrences(of: "_", with: " ")): \(parts[1].replacingOccurrences(of: "_", with: " "))" : tool
-            let fields = i.keys.sorted().compactMap { k in (i[k] as? String).map { "\(k): \($0)" } }
-            let json = (try? JSONSerialization.data(withJSONObject: i, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? ""
-            return ("Use \(name)?", fields.isEmpty ? json : fields.joined(separator: "\n"))
-        }
-    }
-
-    // MARK: context ladder: title → outline → text → reused (0) → changes → screenshot (asked every time)
-    // Reads run when Claude calls read_window (auto mode, no card); private apps and password fields never.
-
-    private func readScreen(_ a: FrontApp, mode: ReadMode, scope: ToolScope) async -> (String, String)? {
-        guard AXReader.trusted else {
-            let choice = await askUser(AskCard(title: "The host app needs Accessibility to read windows",
-                                          detail: "One-time: System Settings → Privacy & Security → Accessibility → the host app. Text only; password fields are never read.",
-                                          options: [("no", "Not now"), ("open", "Open Settings ⏎")], enterKey: "open"), scope)
-            if choice == "open" { AXReader.askForPermission() }
-            note("Nothing read yet. Ask again once the host app is allowed.", scope)
-            return nil
-        }
-        let host = !scope.addon                                          // The host's own read: its meter and spoken output
-        if host { ui.setBusy(true) }
-        let pid = a.pid, refs = scope.refs
-        let readStart = Date()
-        let seen = scope.regions[pid] ?? [:]              // regions already shown in this chat
-        let index = host && ui.spokenTurn && mode == .text ? TextIndex() : nil      // Spoken output: the words, to find them on screen
-        var result = await Task.detached { AXReader.read(pid: pid, mode: mode, refs: refs, index: index, seen: seen) }.value
-        if (result?.text.count ?? 0) < 160, mode == .text {     // a dialog mid-open reads sparse: once more before OCR
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            result = await Task.detached { AXReader.read(pid: pid, mode: mode, refs: refs, index: index, seen: seen) }.value
-        }
-        var source = mode == .outline ? "outline" : "text"
-        if (result?.text.count ?? 0) < 160, mode == .text {
-            // sparse tree (canvas apps, some Electron views): fall back to on-device OCR of this window
-            if result?.hasPasswordField == true {
-                if host { ui.setBusy(false) }
-                note("This window has a password field, so it isn't scanned.", scope)
-                return nil
-            }
-            // the same card as a screenshot: OCR captures the window too
-            let ok = await askShot(a, "The text tree is nearly empty, so this reads the window by on-device OCR · no image is sent · asked every time", scope)
-            if ok, !WindowShot.allowed { WindowShot.askForPermission() }
-            if ok, let img = await WindowShot.capture(pid: pid) {
-                let text = await Task.detached { WindowShot.ocr(img) }.value
-                result = AXReader.Result(text: text, nodes: 0, hasPasswordField: false, truncated: false)
-                source = "OCR"
-            }
-        }
-        if host { ui.setBusy(false) }
-        if let index, source == "text", !index.isEmpty { ui.explain(index) }
-        guard let r = result, !r.text.isEmpty else {
-            note(host ? "Couldn't read \(a.name)'s window. Try “look at this” for a screenshot." : "Couldn't read \(a.name)'s window.", scope)
-            return nil
-        }
-        let key = "\(a.pid)|\(mode.rawValue)"           // no title: a read after an action compares with the one before
-        scope.lastMode = mode
-        let readMs = Int(Date().timeIntervalSince(readStart) * 1000)
-        func setState(_ s: String, _ kind: String) { if host { self.ui.setStatus(s, kind) } }
-        scope.regions[pid, default: [:]].merge(r.regions) { $1 }
-        switch scope.cache.compare(key: key, text: r.text) {
-        case .unchanged:
-            if host { ui.didRead("reused", tokens: 0, ms: readMs) }
-            setState("reused · 0", "reused")
-            return ("<screen app=\"\(a.name)\" title=\"\(a.title)\" mode=\"unchanged\">(same as the last read in this chat)</screen>", "reused · 0")
-        case .changes(let diff):
-            let n = tokens(diff)
-            if host { ui.didRead("changes", tokens: n, ms: readMs) }
-            setState("changes · \(k(n))", "diff")
-            return ("<screen app=\"\(a.name)\" title=\"\(a.title)\" mode=\"changes since last read\">\n\(diff)\n</screen>", "changes · \(k(n))")
-        case .full(let full):
-            let text = r.shown ?? full
-            let n = tokens(text)
-            if host { ui.didRead(source, tokens: n, ms: readMs) }
-            setState("\(source) · \(k(n))", "read")
-            return ("<screen app=\"\(a.name)\" title=\"\(a.title)\" mode=\"\(source)\"\(r.truncated ? " truncated=\"yes\"" : "")>\n\(text)\n</screen>",
-                    "\(source) · \(k(n))")
-        }
-    }
-
-    private func askShot(_ a: FrontApp, _ detail: String, _ scope: ToolScope) async -> Bool {
-        await askUser(AskCard(title: "Take a screenshot of \(a.name)?", detail: detail,
-                              options: [("no", "No"), ("once", "Allow once ⏎")], enterKey: "once"), scope) == "once"
-    }
-
-    private func screenshot(_ a: FrontApp, scope: ToolScope) async -> (String, Int)? {
-        let host = !scope.addon
-        let ok = await askShot(a, "Only this window · sends an image, about 1.6k tokens · asked every time", scope)
-        guard ok else {
-            if host { ui.blip() }
-            note(host ? "Okay, no screenshot. I can read the window text instead." : "The user said no to the screenshot.", scope)
-            return nil
-        }
-        if !WindowShot.allowed {
-            WindowShot.askForPermission()
-            note("The host app needs Screen Recording for screenshots (System Settings → Privacy & Security). Ask again after allowing it.", scope)
-            return nil
-        }
-        if host { ui.setBusy(true) }
-        let img = await WindowShot.capture(pid: a.pid)
-        if host { ui.setBusy(false) }
-        guard let img, let b64 = WindowShot.jpegBase64(img) else {
-            note("Couldn't capture the window.", scope); return nil
-        }
-        let w = min(img.width, 1280), h = img.height * w / max(img.width, 1)
-        if host { ui.setStatus("screenshot · \(k(w * h / 750))", "shot") }
-        return (b64, w * h / 750)
+              host.screenSize(containing: f) != nil else { return false }
+        return host.spotlight(f)
     }
 }
 
 /// Whose screen tools a call is for: the host's chat, or one Claude Code session using the "screen" add-on.
 /// Each has its own element names and read cache, so the two never mix.
-final class ToolScope {
+public final class ToolScope {
     let refs: RefTable
     let cache: ReadCache
-    let addon: Bool
+    public let addon: Bool
     var regions: [pid_t: [String: String]] = [:]   // per app: the regions its last read showed, said once
     var lastMode: ReadMode = .outline       // the last read's kind, for the read after an action
     var notes: [String] = []                // add-on: what the host would show as a note goes back with the result
-    init(refs: RefTable = RefTable(), cache: ReadCache = ReadCache(), addon: Bool) {
+    public init(refs: RefTable = RefTable(), cache: ReadCache = ReadCache(), addon: Bool) {
         self.refs = refs; self.cache = cache; self.addon = addon
     }
 }
+
+// the same two one-liners as the app's token meter; the package keeps its own so it needs nothing from a host
+func tokens(_ s: String) -> Int { max(1, s.count / 4) }
+func k(_ n: Int) -> String { n < 1000 ? "\(n)" : String(format: "%.1fk", Double(n) / 1000) }

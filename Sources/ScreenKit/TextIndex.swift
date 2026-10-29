@@ -6,17 +6,18 @@ import ApplicationServices
 /// from `kAXBoundsForRangeParameterizedAttribute`. Matching is the spoken guide's `syncTo`: spoken words
 /// map to the page in reading order, stop words and short words skipped, simple stems allowed, searching
 /// forward from the last match. No UI; call the AX parts off the main thread.
-final class TextIndex: @unchecked Sendable {
-    struct Word { let el: Int; let loc: Int; let len: Int; let n: String; let st: String }
-    private(set) var elements: [AXUIElement] = []
-    private(set) var texts: [String] = []
-    private(set) var words: [Word] = []
+public final class TextIndex: @unchecked Sendable {
+    @_spi(Raw) public struct Word { public let el: Int; public let loc: Int; public let len: Int; let n: String; let st: String }
+    @_spi(Raw) public private(set) var elements: [AXUIElement] = []
+    @_spi(Raw) public private(set) var texts: [String] = []
+    @_spi(Raw) public private(set) var words: [Word] = []
     var window: AXUIElement?
+    @_spi(Raw) public init() {}
     var pid: pid_t = 0
     static let maxWords = 8000
     private static let wordRE = try! NSRegularExpression(pattern: #"\S+"#)
 
-    var isEmpty: Bool { words.isEmpty }
+    public var isEmpty: Bool { words.isEmpty }
 
     /// A fresh read (the reader retries while a web view builds its tree).
     func reset(pid: pid_t, window: AXUIElement) {
@@ -60,7 +61,7 @@ final class TextIndex: @unchecked Sendable {
 
     /// Spoken word index → page word index, searching from `cursor` (moved past each match). Short and
     /// stop words aren't matched; a longer word not found nearby is looked for anywhere.
-    func match(_ spoken: [String], cursor: inout Int) -> [Int: Int] {
+    public func match(_ spoken: [String], cursor: inout Int) -> [Int: Int] {
         var map: [Int: Int] = [:]
         for (i, w) in spoken.enumerated() {
             let n = Self.norm(w)
@@ -79,7 +80,7 @@ final class TextIndex: @unchecked Sendable {
     // MARK: where it is on screen (screen points from the top-left)
 
     /// The word's bounds, from its text element; nil when the app gives none.
-    func bounds(_ i: Int) -> CGRect? {
+    public func bounds(_ i: Int) -> CGRect? {
         guard words.indices.contains(i) else { return nil }
         let w = words[i]
         return Self.bounds(elements[w.el], CFRange(location: w.loc, length: w.len))
@@ -87,7 +88,7 @@ final class TextIndex: @unchecked Sendable {
 
     /// The paragraph holding word `i`: its lines in a text area, or the text element itself; a run of text
     /// inside a paragraph (a link, a bold word) frames the whole paragraph.
-    func block(_ i: Int) -> CGRect? {
+    public func block(_ i: Int) -> CGRect? {
         guard words.indices.contains(i) else { return nil }
         let w = words[i], el = elements[w.el], ns = texts[w.el] as NSString
         var para = ns.paragraphRange(for: NSRange(location: w.loc, length: w.len))
@@ -100,7 +101,7 @@ final class TextIndex: @unchecked Sendable {
     }
 
     /// The window read is still the one in front.
-    func stillShowing() -> Bool {
+    public func stillShowing() -> Bool {
         guard let window else { return false }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.4)

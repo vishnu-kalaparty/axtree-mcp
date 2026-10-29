@@ -1,4 +1,5 @@
 import AppKit
+import ScreenRules
 import ApplicationServices
 import ScreenCaptureKit
 import Vision
@@ -6,13 +7,13 @@ import Vision
 /// What the host knows about the app in front. Reading anything beyond the
 /// window title needs the user's OK (asked in the host app); password fields are
 /// never read, and private apps only ever share their name.
-struct FrontApp {
-    let pid: pid_t
-    let name: String
-    let bundleID: String
-    let icon: NSImage?
-    var title: String
-    var pageTitle = ""          // a browser's page title, read by `fresh` (the window title usually holds it too)
+public struct FrontApp {
+    public let pid: pid_t
+    public let name: String
+    public let bundleID: String
+    public let icon: NSImage?
+    public var title: String
+    public var pageTitle = ""          // a browser's page title, read by `fresh` (the window title usually holds it too)
 
     static let privateBundles: Set<String> = [
         "com.apple.Passwords", "com.apple.keychainaccess", "com.apple.MobileSMS", "com.apple.mail",
@@ -25,18 +26,18 @@ struct FrontApp {
                                     "credit union", "amex", "american express", "discover card", "robinhood",
                                     "fidelity", "schwab", "password", "1password"]
 
-    var isPrivate: Bool {
+    public var isPrivate: Bool {
         if Self.privateBundles.contains(bundleID) { return true }
         let t = (title + " " + pageTitle).lowercased()
         return Self.privateTitleWords.contains { t.contains($0) }
     }
 
-    static func current(excluding ownPID: pid_t = getpid()) -> FrontApp? {
+    public static func current(excluding ownPID: pid_t = getpid()) -> FrontApp? {
         guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ownPID else { return nil }
         return FrontApp(app)
     }
 
-    init(_ app: NSRunningApplication) {
+    public init(_ app: NSRunningApplication) {
         pid = app.processIdentifier
         name = Safety.sanitize(app.localizedName ?? "App")
         bundleID = app.bundleIdentifier ?? ""
@@ -45,7 +46,7 @@ struct FrontApp {
     }
 
     /// The app as it is now, built again from its pid: window title and, in a browser, the page's own title.
-    static func fresh(_ app: NSRunningApplication) -> FrontApp {
+    public static func fresh(_ app: NSRunningApplication) -> FrontApp {
         var f = FrontApp(app)
         if browsers.contains(f.bundleID), AXIsProcessTrusted() {
             let ax = AXUIElementCreateApplication(f.pid)
@@ -57,16 +58,16 @@ struct FrontApp {
     }
 }
 
-enum ReadMode: String { case text, outline }
+public enum ReadMode: String { case text, outline }
 
 extension FrontApp {
     /// Browsers: their page address goes along with the title (scheme, host and path; no query).
-    static let browsers: Set<String> = ["company.thebrowser.dia", "company.thebrowser.Browser", "com.google.Chrome",
+    public static let browsers: Set<String> = ["company.thebrowser.dia", "company.thebrowser.Browser", "com.google.Chrome",
                                         "com.apple.Safari", "org.mozilla.firefox", "com.microsoft.edgemac",
                                         "com.brave.Browser", "com.operasoftware.Opera", "com.vivaldi.Vivaldi"]
 
     /// The address of the page in the focused browser window, from its web area (no screen read).
-    static func pageURL(pid: pid_t) -> String? {
+    public static func pageURL(pid: pid_t) -> String? {
         guard AXIsProcessTrusted() else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.4)

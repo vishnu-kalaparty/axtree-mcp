@@ -1,13 +1,14 @@
 import AppKit
+import ScreenRules
 import ApplicationServices
 import ScreenCaptureKit
 import Vision
 
 /// Accessibility-tree reader: generic for every app, no per-app code.
-enum AXReader {
-    static var trusted: Bool { AXIsProcessTrusted() }
+public enum AXReader {
+    public static var trusted: Bool { AXIsProcessTrusted() }
 
-    static func askForPermission() {
+    public static func askForPermission() {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
     }
@@ -27,19 +28,19 @@ enum AXReader {
         return (win?[kCGWindowName as String] as? String).map(Safety.sanitize)
     }
 
-    struct Result {
-        var text: String
-        var nodes: Int
-        var hasPasswordField: Bool
-        var truncated: Bool
-        var shown: String? = nil                  // what a whole read shows when it differs from `text` (folds); text is what the cache compares
-        var regions: [String: String] = [:]       // the regions this read met, for the next read to say once
+    @_spi(Raw) public struct Result {
+        public var text: String
+        public var nodes: Int
+        public var hasPasswordField: Bool
+        public var truncated: Bool
+        public var shown: String? = nil                  // what a whole read shows when it differs from `text` (folds); text is what the cache compares
+        public var regions: [String: String] = [:]       // the regions this read met, for the next read to say once
     }
 
     /// Chromium/Electron build their tree a moment after it is first requested, so a
     /// near-empty first read is retried briefly.
     /// `index`: also note each text element and its words, so spoken words can be found on screen (spoken output).
-    static func read(pid: pid_t, mode: ReadMode, refs: RefTable? = nil, index: TextIndex? = nil, maxChars: Int = 14_000, seen: [String: String] = [:]) -> Result? {
+    @_spi(Raw) public static func read(pid: pid_t, mode: ReadMode, refs: RefTable? = nil, index: TextIndex? = nil, maxChars: Int = 14_000, seen: [String: String] = [:]) -> Result? {
         var r = readOnce(pid: pid, mode: mode, refs: refs, index: index, maxChars: maxChars, seen: seen)
         var tries = 0
         while (r?.nodes ?? 0) < 40 && (r?.text.count ?? 0) < 80 && tries < 4 {
@@ -199,7 +200,7 @@ enum AXReader {
     }
 
     /// The dialog or sheet that holds keyboard focus: a web page's dialog, a native sheet. nil when focus is elsewhere.
-    static func openDialog(_ app: AXUIElement) -> AXUIElement? {
+    @_spi(Raw) public static func openDialog(_ app: AXUIElement) -> AXUIElement? {
         var cur: AXUIElement? = attr(app, kAXFocusedUIElementAttribute)
         for _ in 0..<40 {
             guard let c = cur else { return nil }
@@ -224,7 +225,7 @@ enum AXReader {
     }
 
     /// An element's name: its title or description, else the text inside it (web buttons keep it in children).
-    static func label(of el: AXUIElement) -> String {
+    @_spi(Raw) public static func label(of el: AXUIElement) -> String {
         let named: String? = attr(el, kAXTitleAttribute) ?? attr(el, kAXDescriptionAttribute)
         return named.flatMap { $0.isEmpty ? nil : $0 } ?? collectText(attr(el, kAXChildrenAttribute) ?? [])
     }
@@ -246,7 +247,7 @@ enum AXReader {
     }
 
     /// The focused window, unless it's a small overlay: then the app's largest window.
-    static func mainWindow(_ app: AXUIElement) -> AXUIElement? {
+    @_spi(Raw) public static func mainWindow(_ app: AXUIElement) -> AXUIElement? {
         let windows: [AXUIElement] = attr(app, kAXWindowsAttribute) ?? []
         let focused: AXUIElement? = attr(app, kAXFocusedWindowAttribute) ?? attr(app, kAXMainWindowAttribute)
         let area = { (w: AXUIElement) -> CGFloat in let f = frame(w) ?? .zero; return f.width * f.height }
@@ -254,7 +255,7 @@ enum AXReader {
     }
 
     /// The window's page (its first web area), found without walking into it.
-    static func webArea(in win: AXUIElement) -> AXUIElement? {
+    @_spi(Raw) public static func webArea(in win: AXUIElement) -> AXUIElement? {
         var queue: [(AXUIElement, Int)] = [(win, 0)], seen = 0
         while !queue.isEmpty, seen < 400 {
             let (el, depth) = queue.removeFirst()
@@ -269,7 +270,7 @@ enum AXReader {
     /// of quiet, the page loaded and its element count unchanged over that window (Chromium sends few notices, so the
     /// count backs them up), at most `timeout` seconds. Without an observer for the app: the old poll.
     /// false = still changing when the time ran out.
-    static func settle(pid: pid_t, timeout: TimeInterval = 2) -> Bool {
+    @_spi(Raw) public static func settle(pid: pid_t, timeout: TimeInterval = 2) -> Bool {
         guard ScreenEvents.shared.watch(pid) else { return pollSettle(pid: pid, timeout: timeout) }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 1.0)
@@ -333,13 +334,13 @@ enum AXReader {
         return (found as? [AXUIElement])?.count ?? 0
     }
 
-    static func attr<T>(_ el: AXUIElement, _ name: String) -> T? {
+    public static func attr<T>(_ el: AXUIElement, _ name: String) -> T? {
         var v: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success else { return nil }
         return v as? T
     }
 
-    static func frame(_ el: AXUIElement) -> CGRect? {
+    public static func frame(_ el: AXUIElement) -> CGRect? {
         frameFrom(attr(el, kAXPositionAttribute) as AnyObject?, attr(el, kAXSizeAttribute) as AnyObject?)
     }
 

@@ -4,9 +4,9 @@ import ApplicationServices
 /// The app the user worked in last, other than a terminal, Claude and the host app itself: what the "screen" add-on
 /// works on when a Claude Code session in a terminal asks. Follows app switches (a notification, no polling).
 @MainActor
-enum AppTracker {
+public enum AppTracker {
     /// Where Claude Code itself runs: never the target.
-    static let hosts: Set<String> = [
+    public static let hosts: Set<String> = [
         "com.googlecode.iterm2", "com.apple.Terminal", "dev.warp.Warp-Stable", "dev.warp.Warp", "com.mitchellh.ghostty",
         "net.kovidgoyal.kitty", "org.alacritty", "io.alacritty", "com.github.wez.wezterm", "co.zeit.hyper",
         "com.anthropic.claudefordesktop",
@@ -14,7 +14,7 @@ enum AppTracker {
     private static var last: pid_t?
     private static var observer: NSObjectProtocol?
 
-    static func start() {
+    public static func start() {
         guard observer == nil else { return }
         note(NSWorkspace.shared.frontmostApplication)
         observer = NSWorkspace.shared.notificationCenter.addObserver(
@@ -31,7 +31,7 @@ enum AppTracker {
     }
 
     /// The app called `name` (its name or bundle ID) if it's running, else the one used last. nil: neither.
-    static func target(named name: String?) -> NSRunningApplication? {
+    @_spi(Raw) public static func target(named name: String?) -> NSRunningApplication? {
         if let name {
             let n = name.lowercased()
             let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.processIdentifier != getpid() }
@@ -63,7 +63,7 @@ enum AppTracker {
     }
 
     /// Brings the app forward (keys and the pointer must land in it, not in the terminal) and waits until it is.
-    static func bringForward(_ a: NSRunningApplication) async {
+    @_spi(Raw) public static func bringForward(_ a: NSRunningApplication) async {
         guard !a.isActive else { return }
         if !a.activate() {       // a background app may not be allowed to activate another: Accessibility can
             AXUIElementSetAttributeValue(AXUIElementCreateApplication(a.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
