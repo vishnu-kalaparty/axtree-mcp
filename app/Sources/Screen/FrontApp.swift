@@ -12,11 +12,14 @@ struct FrontApp {
     let bundleID: String
     let icon: NSImage?
     var title: String
+    var pageTitle = ""          // a browser's page title, read by `fresh` (the window title usually holds it too)
 
     static let privateBundles: Set<String> = [
         "com.apple.Passwords", "com.apple.keychainaccess", "com.apple.MobileSMS", "com.apple.mail",
         "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop",
         "com.apple.iBooksX", "com.apple.FaceTime",
+        "org.keepassxc.keepassxc", "com.lastpass.LastPass", "com.dashlane.dashlanephonefinal", "me.proton.pass.electron",
+        "org.whispersystems.signal-desktop", "net.whatsapp.WhatsApp",
     ]
     static let privateTitleWords = ["bank", "chase", "wells fargo", "capital one", "paypal", "venmo",
                                     "credit union", "amex", "american express", "discover card", "robinhood",
@@ -24,7 +27,7 @@ struct FrontApp {
 
     var isPrivate: Bool {
         if Self.privateBundles.contains(bundleID) { return true }
-        let t = title.lowercased()
+        let t = (title + " " + pageTitle).lowercased()
         return Self.privateTitleWords.contains { t.contains($0) }
     }
 
@@ -35,10 +38,22 @@ struct FrontApp {
 
     init(_ app: NSRunningApplication) {
         pid = app.processIdentifier
-        name = app.localizedName ?? "App"
+        name = Safety.sanitize(app.localizedName ?? "App")
         bundleID = app.bundleIdentifier ?? ""
         icon = app.icon
-        title = AXReader.windowTitle(pid: pid) ?? ""
+        title = Safety.sanitize(AXReader.windowTitle(pid: pid) ?? "")
+    }
+
+    /// The app as it is now, built again from its pid: window title and, in a browser, the page's own title.
+    static func fresh(_ app: NSRunningApplication) -> FrontApp {
+        var f = FrontApp(app)
+        if browsers.contains(f.bundleID), AXIsProcessTrusted() {
+            let ax = AXUIElementCreateApplication(f.pid)
+            AXUIElementSetMessagingTimeout(ax, 0.4)
+            if let win: AXUIElement = AXReader.attr(ax, kAXFocusedWindowAttribute),
+               let t: String = AXReader.webArea(in: win).flatMap({ AXReader.attr($0, kAXTitleAttribute) }) { f.pageTitle = Safety.sanitize(t) }
+        }
+        return f
     }
 }
 

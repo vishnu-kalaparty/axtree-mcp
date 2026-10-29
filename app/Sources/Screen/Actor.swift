@@ -30,23 +30,23 @@ enum Actor {
             return nil
         case "drag_by":
             guard let a = AXReader.frame(el) else { return "it has no position" }
-            guard pointer.dx != 0 || pointer.dy != 0 else { return "drag_by needs dx or dy" }
+            guard pointer.dx.isFinite, pointer.dy.isFinite, pointer.dx != 0 || pointer.dy != 0 else { return "drag_by needs finite dx or dy" }
             drag(from: CGPoint(x: a.midX, y: a.midY), to: CGPoint(x: a.midX + pointer.dx, y: a.midY + pointer.dy))
             return nil
         case "hover":
             guard let a = AXReader.frame(el) else { return "it has no position" }
-            mouse(.mouseMoved, CGPoint(x: a.midX, y: a.midY))
+            glide(to: CGPoint(x: a.midX, y: a.midY))
             return nil
         case "right_click":
             if AXUIElementPerformAction(el, kAXShowMenuAction as CFString) == .success { return nil }
             guard let a = AXReader.frame(el) else { return "it has no menu" }
-            gesture { let c = CGPoint(x: a.midX, y: a.midY); mouse(.mouseMoved, c); mouse(.rightMouseDown, c, button: .right); mouse(.rightMouseUp, c, button: .right) }
+            gesture { let c = CGPoint(x: a.midX, y: a.midY); glide(to: c); mouse(.rightMouseDown, c, button: .right); mouse(.rightMouseUp, c, button: .right) }
             return nil
         case "double_click":
             guard let a = AXReader.frame(el) else { return "it has no position" }
             gesture {
                 let c = CGPoint(x: a.midX, y: a.midY)
-                mouse(.mouseMoved, c)
+                glide(to: c)
                 for n in [1, 2] { mouse(.leftMouseDown, c, clicks: n); mouse(.leftMouseUp, c, clicks: n) }
             }
             return nil
@@ -70,7 +70,7 @@ enum Actor {
             guard takeFocus(el, pid: pid) || (web && clickFocus(el, pid: pid)) else { return "it didn't take focus, so nothing was typed" }
             // a line break goes in as Shift+Return in a multi-line box (Return sends in a chat box, and a break inside a
             // typed chunk made Chromium drop the whole chunk, seen 2026-10-28); a one-line field gets a space
-            let lines = t.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+            let lines = t.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: .newlines)     // CR, U+2028, U+2029 and U+0085 break lines too
             let typeAll = { (chunk: Int, pause: useconds_t) in
                 for (n, line) in lines.enumerated() {
                     if n > 0 { if role == "AXTextArea" { key("shift+return", pid: pid) } else { type(" ", pid: pid) } }
@@ -231,7 +231,7 @@ enum Actor {
             let inset = min(6, f.width / 4)
             let spots = [CGPoint(x: f.midX, y: f.midY), CGPoint(x: f.minX + inset, y: f.midY), CGPoint(x: f.maxX - inset, y: f.midY)]
             if let c = spots.first(where: { lands(on: el, at: $0) }) {
-                gesture { mouse(.mouseMoved, c); mouse(.leftMouseDown, c); mouse(.leftMouseUp, c) }
+                gesture { glide(to: c); mouse(.leftMouseDown, c); mouse(.leftMouseUp, c) }
                 return nil
             }
         }
@@ -267,7 +267,7 @@ enum Actor {
         guard let f = AXReader.frame(el) else { return false }
         let c = CGPoint(x: f.midX, y: f.midY)
         guard lands(on: el, at: c) else { return false }
-        gesture { mouse(.mouseMoved, c); mouse(.leftMouseDown, c); mouse(.leftMouseUp, c) }
+        gesture { glide(to: c); mouse(.leftMouseDown, c); mouse(.leftMouseUp, c) }
         usleep(100_000)
         return holdsFocus(el, pid: pid)
     }
@@ -353,30 +353,30 @@ enum Actor {
         usleep(type == .mouseMoved ? 30_000 : 22_000)
     }
 
-    /// Runs a pointer gesture and puts the pointer back where the user had it.
-    private static func gesture(_ body: () -> Void) {
-        let home = CGEvent(source: nil)?.location
-        body()
-        if let home { CGWarpMouseCursorPosition(home) }
+    /// Runs a pointer gesture. The pointer stays where the action ended; it is taken there, never jumped.
+    private static func gesture(_ body: () -> Void) { body() }
+
+    /// Takes the real pointer from where it is to `p` in a straight line, eased, 120 to 400 ms by distance at 120 Hz
+    /// (leftMouseDragged while the button is down). No jitter: the same path every time, for the user to watch.
+    private static func glide(to p: CGPoint, down: Bool = false) {
+        let from = CGEvent(source: nil)?.location ?? p
+        let path = Fold.glidePath(from: (from.x, from.y), to: (p.x, p.y))
+        let pause = useconds_t(Fold.glideDuration(hypot(p.x - from.x, p.y - from.y)) / Double(path.count) * 1_000_000)
+        for q in path {
+            CGEvent(mouseEventSource: source, mouseType: down ? .leftMouseDragged : .mouseMoved,
+                    mouseCursorPosition: CGPoint(x: q.x, y: q.y), mouseButton: .left)?.post(tap: .cghidEventTap)
+            usleep(pause)
+        }
     }
 
-    /// Press, a short hold so the app starts a drag, an eased glide, a beat over the target, release.
+    /// Glide to the start, press, a short hold so the app starts a drag, a glide to the target, a beat over it, release.
     static func drag(from a: CGPoint, to b: CGPoint) {
-        gesture {
-            mouse(.mouseMoved, a)
-            mouse(.leftMouseDown, a)
-            usleep(90_000)
-            let steps = max(10, Int(hypot(b.x - a.x, b.y - a.y) / 16))
-            for i in 1...steps {
-                let t = CGFloat(i) / CGFloat(steps), e = t * t * (3 - 2 * t)
-                guard let ev = CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged,
-                                       mouseCursorPosition: CGPoint(x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e), mouseButton: .left) else { continue }
-                ev.post(tap: .cghidEventTap)
-                usleep(10_000)
-            }
-            usleep(90_000)                         // let the drop target notice
-            mouse(.leftMouseUp, b)
-        }
+        glide(to: a)
+        mouse(.leftMouseDown, a)
+        usleep(90_000)
+        glide(to: b, down: true)
+        usleep(90_000)                         // let the drop target notice
+        mouse(.leftMouseUp, b)
     }
 
     private static func click(_ p: CGPoint, pid: pid_t) {

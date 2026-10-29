@@ -7,7 +7,7 @@ import Vision
 /// to one element for the whole chat, in outline and text reads alike: an unchanged window diffs to nothing, and a
 /// name never moves to another element (a control the page draws anew gets a new name).
 final class RefTable: @unchecked Sendable {
-    private struct Key: Hashable {               // the same element however often it is fetched
+    struct Key: Hashable {               // the same element however often it is fetched
         let el: AXUIElement
         static func == (a: Key, b: Key) -> Bool { CFEqual(a.el, b.el) }
         func hash(into h: inout Hasher) { h.combine(CFHash(el)) }
@@ -30,7 +30,7 @@ final class RefTable: @unchecked Sendable {
         let id = ids[key] ?? { let v = "e\(next)"; next += 1; ids[key] = v; return v }()
         elements[id] = el
         known[id] = el
-        labels[id] = "\(kind) “\(label.prefix(60))”"
+        labels[id] = "\(kind) “\(Safety.sanitize(label).prefix(60))”"
         return id
     }
 

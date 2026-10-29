@@ -17,13 +17,14 @@ enum AXReader {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.5)
         guard let win: AXUIElement = attr(app, kAXFocusedWindowAttribute) else { return cgWindowTitle(pid: pid) }
-        return attr(win, kAXTitleAttribute)
+        return attr(win, kAXTitleAttribute).map(Safety.sanitize)
     }
 
     /// Window title without Accessibility (needs Screen Recording on recent macOS; nil otherwise).
     static func cgWindowTitle(pid: pid_t) -> String? {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        return list.first { ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }?[kCGWindowName as String] as? String
+        let win = list.first { ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }
+        return (win?[kCGWindowName as String] as? String).map(Safety.sanitize)
     }
 
     struct Result {
@@ -31,25 +32,28 @@ enum AXReader {
         var nodes: Int
         var hasPasswordField: Bool
         var truncated: Bool
+        var shown: String? = nil                  // what a whole read shows when it differs from `text` (folds); text is what the cache compares
+        var regions: [String: String] = [:]       // the regions this read met, for the next read to say once
     }
 
     /// Chromium/Electron build their tree a moment after it is first requested, so a
     /// near-empty first read is retried briefly.
     /// `index`: also note each text element and its words, so spoken words can be found on screen (spoken output).
-    static func read(pid: pid_t, mode: ReadMode, refs: RefTable? = nil, index: TextIndex? = nil, maxChars: Int = 14_000) -> Result? {
-        var r = readOnce(pid: pid, mode: mode, refs: refs, index: index, maxChars: maxChars)
+    static func read(pid: pid_t, mode: ReadMode, refs: RefTable? = nil, index: TextIndex? = nil, maxChars: Int = 14_000, seen: [String: String] = [:]) -> Result? {
+        var r = readOnce(pid: pid, mode: mode, refs: refs, index: index, maxChars: maxChars, seen: seen)
         var tries = 0
         while (r?.nodes ?? 0) < 40 && (r?.text.count ?? 0) < 80 && tries < 4 {
             Thread.sleep(forTimeInterval: 0.35)
-            r = readOnce(pid: pid, mode: mode, refs: refs, index: index, maxChars: maxChars)
+            r = readOnce(pid: pid, mode: mode, refs: refs, index: index, maxChars: maxChars, seen: seen)
             tries += 1
         }
         return r
     }
 
-    private static func readOnce(pid: pid_t, mode: ReadMode, refs: RefTable?, index: TextIndex?, maxChars: Int) -> Result? {
+    private static func readOnce(pid: pid_t, mode: ReadMode, refs: RefTable?, index: TextIndex?, maxChars: Int, seen: [String: String]) -> Result? {
         guard trusted else { return nil }
         refs?.begin(pid: pid)
+        _ = ScreenEvents.shared.watch(pid)
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)   // a timeout set on one element covers only it; this covers all
         // Electron builds its web tree only when asked (Chromium has no handler; reading it is enough there).
@@ -60,11 +64,12 @@ enum AXReader {
         let winFrame = frame(win)
         index?.reset(pid: pid, window: win)
         var out: [String] = []
+        var regionFolds: [(Range<Int>, String)] = [], regions: [String: String] = [:], regionCount: [String: Int] = [:]
         var chars = 0, nodes = 0, secure = false, truncated = false
         let deadline = Date().addingTimeInterval(2.0)
 
         func add(_ line: String) {
-            let l = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            let l = Safety.sanitize(line).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !l.isEmpty, out.last != l else { return }
             out.append(l)
             chars += l.count + 1
@@ -78,7 +83,7 @@ enum AXReader {
         if let dialog { add("dialog: \(label(of: dialog).prefix(80)) (the page behind it isn't read)") }
 
         // web pages are read whole (scrolled-away parts too); native windows only what's on screen
-        func walk(_ el: AXUIElement, depth: Int, web: Bool = false, inList: Bool = false) {
+        func walk(_ el: AXUIElement, depth: Int, web: Bool = false, inList: Bool = false, flat: Bool = false) {
             if chars > maxChars || nodes > 6000 || Date() > deadline { truncated = true; return }
             nodes += 1
             let names = [kAXRoleAttribute, kAXSubroleAttribute, kAXValueAttribute, kAXTitleAttribute,
@@ -92,6 +97,7 @@ enum AXReader {
             let children = (v[5] as? [AXUIElement]) ?? []
             // skip what isn't on screen (scrolled away / other tabs)
             let web = web || role == "AXWebArea"
+            if mode == .outline, role == "AXWebArea", !flat, fastWeb(el) { return }
             if !web, let wf = winFrame, let f = frameFrom(v[6], v[7]), f.width > 0, f.height > 0, !wf.intersects(f) { return }
 
             if role == "AXSecureTextField" || sub == "AXSecureTextField" { secure = true; return }  // never read passwords
@@ -140,7 +146,44 @@ enum AXReader {
             default:
                 if mode == .text, role == "AXCell", !value.isEmpty { add(value) }
             }
-            for c in children { walk(c, depth: depth + 1, web: web, inList: role == "AXList") }
+            if !flat { for c in children { walk(c, depth: depth + 1, web: web, inList: role == "AXList") } }
+        }
+
+        // A page's outline by one search instead of a walk (VoiceOver's rotor): controls, links, headings, landmarks and
+        // lists, what is on screen, in reading order. An unchanged navigation, footer or complementary region is one line.
+        // false (the call failed or found nothing): the caller walks the page.
+        func fastWeb(_ area: AXUIElement) -> Bool {
+            let keys = ["AXButtonSearchKey", "AXLinkSearchKey", "AXTextFieldSearchKey", "AXCheckBoxSearchKey", "AXRadioGroupSearchKey",
+                        "AXControlSearchKey", "AXHeadingSearchKey", "AXLandmarkSearchKey", "AXListSearchKey"]
+            guard let hits = search(area, keys), !hits.isEmpty else { return false }
+            typealias Key = RefTable.Key
+            var named: [Key: String] = [:]                   // landmarks that fold, by element
+            for m in search(area, ["AXLandmarkSearchKey"]) ?? [] {
+                if let name = Fold.regionName(attr(m, kAXSubroleAttribute) ?? "") { named[Key(el: m)] = name }
+            }
+            let lists = Set((search(area, ["AXListSearchKey"]) ?? []).map(Key.init))
+            var covered = Set<Key>()
+            for el in hits {
+                if truncated { break }
+                let k = Key(el: el)
+                if covered.contains(k) { continue }
+                walk(el, depth: 0, web: true, flat: true)
+                if let name = named[k] {
+                    let from = out.count
+                    for x in search(el, keys) ?? [] where !CFEqual(x, el) { covered.insert(Key(el: x)); walk(x, depth: 0, web: true, flat: true) }
+                    let label: String = attr(el, kAXTitleAttribute) ?? attr(el, kAXDescriptionAttribute) ?? ""
+                    regionCount[name, default: 0] += 1
+                    let id = "\(name) \(label) #\(regionCount[name]!)", text = out[from...].joined(separator: "\n")
+                    regions[id] = text
+                    if Fold.regionUnchanged(seen: seen[id], now: text) { regionFolds.append((from..<out.count, Fold.regionNote(name, items: out.count - from))) }
+                } else if lists.contains(k) {                // a listbox's options (a typeahead's suggestions)
+                    let kids: [AXUIElement] = attr(el, kAXChildrenAttribute) ?? []
+                    if let f = kids.first, (attr(f, kAXRoleAttribute) as String?) == "AXStaticText" {
+                        for c in kids { walk(c, depth: 0, web: true, inList: true, flat: true) }
+                    }
+                }
+            }
+            return true
         }
 
         // " e12": a short name Claude can act on (empty when no table was passed)
@@ -150,7 +193,9 @@ enum AXReader {
         }
 
         walk(dialog ?? page ?? win, depth: 0, web: dialog.map { Actor.page(of: $0) != nil } ?? false)
-        return Result(text: out.joined(separator: "\n"), nodes: nodes, hasPasswordField: secure, truncated: truncated)
+        var r = Result(text: out.joined(separator: "\n"), nodes: nodes, hasPasswordField: secure, truncated: truncated, regions: regions)
+        if mode == .outline { r.shown = Fold.runs(Fold.replacing(out, regionFolds)).joined(separator: "\n") }
+        return r
     }
 
     /// The dialog or sheet that holds keyboard focus: a web page's dialog, a native sheet. nil when focus is elsewhere.
@@ -220,10 +265,35 @@ enum AXReader {
         return nil
     }
 
-    /// Waits until the window's page stops changing: AXLoaded and AXLoadingProgress say done and two element counts
-    /// 250 ms apart match (Chromium sends no layout or children-changed notice). Without a page: a short pause.
+    /// Waits until the app stops sending change notices (value, focus, layout, created, destroyed, load complete): 250 ms
+    /// of quiet, the page loaded and its element count unchanged over that window (Chromium sends few notices, so the
+    /// count backs them up), at most `timeout` seconds. Without an observer for the app: the old poll.
     /// false = still changing when the time ran out.
-    static func settle(pid: pid_t, timeout: TimeInterval = 5) -> Bool {
+    static func settle(pid: pid_t, timeout: TimeInterval = 2) -> Bool {
+        guard ScreenEvents.shared.watch(pid) else { return pollSettle(pid: pid, timeout: timeout) }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 1.0)
+        let start = ProcessInfo.processInfo.systemUptime
+        let page = mainWindow(app).flatMap { webArea(in: $0) }
+        var size = page.map(count) ?? 0, mark = start      // mark: a window restarted by a changed count
+        while true {
+            let now = ProcessInfo.processInfo.systemUptime
+            switch Fold.quiet(start: start, lastEvent: max(mark, ScreenEvents.shared.lastEvent(pid)), now: now, cap: timeout) {
+            case .settled:
+                guard let page else { return true }
+                let n = count(page), loaded: Bool? = attr(page, "AXLoaded"), progress: Double? = attr(page, "AXLoadingProgress")
+                if n == size, loaded != false, (progress ?? 1) >= 0.999 { return true }
+                size = n; mark = ProcessInfo.processInfo.systemUptime
+            case .capped: return false
+            case .waiting: break
+            }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+    }
+
+    /// The old wait for apps that give no observer: AXLoaded and AXLoadingProgress say done and two element counts
+    /// 250 ms apart match.
+    private static func pollSettle(pid: pid_t, timeout: TimeInterval) -> Bool {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 1.0)
         let start = Date()
@@ -240,6 +310,16 @@ enum AXReader {
             Thread.sleep(forTimeInterval: 0.25)
         }
         return false
+    }
+
+    /// One AXUIElementsForSearchPredicate call (what VoiceOver's rotor uses; Chromium and WebKit answer it) for the
+    /// elements of `el` that match any of `keys`, in reading order. nil = the app can't do it.
+    static func search(_ el: AXUIElement, _ keys: [String], visibleOnly: Bool = true, limit: Int = 1500) -> [AXUIElement]? {
+        let query: [String: Any] = ["AXSearchKey": keys, "AXResultsLimit": limit, "AXDirection": "AXDirectionNext", "AXVisibleOnly": visibleOnly]
+        var found: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(el, "AXUIElementsForSearchPredicate" as CFString, query as CFDictionary, &found) == .success
+        else { return nil }
+        return found as? [AXUIElement]
     }
 
     /// How many elements a page holds, in one call (the search VoiceOver's rotor uses; Chromium and WebKit answer it).
