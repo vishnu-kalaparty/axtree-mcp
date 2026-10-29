@@ -3,34 +3,38 @@ import ApplicationServices
 import ScreenCaptureKit
 import Vision
 
-/// Short names (e1, e2 …) for the buttons, links and fields in a read, so Claude can say
-/// "press e12". An element keeps its name across reads in the same chat, so an unchanged
-/// window still diffs to nothing.
+/// Short names (e1, e2 …) for the buttons, links and fields in a read, so Claude can say "press e12". A name belongs
+/// to one element for the whole chat, in outline and text reads alike: an unchanged window diffs to nothing, and a
+/// name never moves to another element (a control the page draws anew gets a new name).
 final class RefTable: @unchecked Sendable {
-    private var ids: [String: String] = [:]          // kind|label|nth → e12
-    private var seen: [String: Int] = [:]
-    private var next = 1
-    private(set) var elements: [String: AXUIElement] = [:]
+    private struct Key: Hashable {               // the same element however often it is fetched
+        let el: AXUIElement
+        static func == (a: Key, b: Key) -> Bool { CFEqual(a.el, b.el) }
+        func hash(into h: inout Hasher) { h.combine(CFHash(el)) }
+    }
+    private var ids: [Key: String] = [:]
+    private var next = 1                         // never reset, so an old name can't come back on another element
+    private(set) var elements: [String: AXUIElement] = [:]      // named in the last read
+    private(set) var known: [String: AXUIElement] = [:]         // named in any read since the app came in front
     private(set) var labels: [String: String] = [:]
     private(set) var pid: pid_t = 0
 
     func begin(pid: pid_t) {
-        if pid != self.pid { forget(); self.pid = pid }
-        elements = [:]; seen = [:]
+        // shortcut: names are kept until another app is read; past 5,000 (an hour of feed scrolling) they start over
+        if pid != self.pid || ids.count > 5000 { forget(); self.pid = pid }
+        elements = [:]
     }
 
     func id(_ el: AXUIElement, kind: String, label: String) -> String {
-        let base = kind + "|" + label
-        let n = seen[base, default: 0]
-        seen[base] = n + 1
-        let key = base + "|\(n)"
+        let key = Key(el: el)
         let id = ids[key] ?? { let v = "e\(next)"; next += 1; ids[key] = v; return v }()
         elements[id] = el
+        known[id] = el
         labels[id] = "\(kind) “\(label.prefix(60))”"
         return id
     }
 
-    func forget() { ids = [:]; seen = [:]; elements = [:]; labels = [:]; next = 1; pid = 0 }
+    func forget() { ids = [:]; elements = [:]; known = [:]; labels = [:]; pid = 0 }
 }
 
 /// Remembers the last read per window so an unchanged window costs 0 tokens
@@ -52,5 +56,6 @@ final class ReadCache {
         return .changes((added.map { "+ " + $0 } + removed.map { "- " + $0 }).joined(separator: "\n"))
     }
 
+    func drop(_ key: String) { last[key] = nil }
     func forget() { last.removeAll() }
 }

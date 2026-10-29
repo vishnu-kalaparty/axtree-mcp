@@ -55,33 +55,50 @@ enum Actor {
             if let n = Double(t), AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, n as CFNumber) == .success { return nil }
             return AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, t as CFString) == .success ? nil : "its value can't be set" 
         case "press":
+            if page(of: el) != nil { return pressWeb(el, pid: pid) }
             if AXUIElementPerformAction(el, kAXPressAction as CFString) == .success { return nil }
             guard let f = AXReader.frame(el) else { return "it can't be pressed" }
             click(CGPoint(x: f.midX, y: f.midY), pid: pid)
             return nil
         case "focus":
-            return AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success ? nil : "it can't take focus"
+            return takeFocus(el, pid: pid) ? nil : "it didn't take focus"
         case "type":   // replaces the field's text; never presses Return
-            let t = text ?? ""
-            AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-            // web pages: real keystrokes, so the page's own code sees the edit (a value set directly can be
-            // ignored by web apps, and their Save stays off)
-            if isWeb(el) {
-                usleep(120_000)
+            let t = text ?? "", role: String = AXReader.attr(el, kAXRoleAttribute) ?? ""
+            if role == "AXPopUpButton" { return choose(t, in: el, pid: pid) }   // ⌘A there selects the page
+            let web = page(of: el) != nil
+            // keys go wherever focus is, so only once it's here: else they type into another field
+            guard takeFocus(el, pid: pid) || (web && clickFocus(el, pid: pid)) else { return "it didn't take focus, so nothing was typed" }
+            // a line break goes in as Shift+Return in a multi-line box (Return sends in a chat box, and a break inside a
+            // typed chunk made Chromium drop the whole chunk, seen 2026-10-28); a one-line field gets a space
+            let lines = t.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+            let typeAll = { (chunk: Int, pause: useconds_t) in
+                for (n, line) in lines.enumerated() {
+                    if n > 0 { if role == "AXTextArea" { key("shift+return", pid: pid) } else { type(" ", pid: pid) } }
+                    type(line, pid: pid, chunk: chunk, pause: pause)
+                }
+            }
+            // real keystrokes first, so the app's own code sees the edit: a value set directly is ignored by web apps
+            // (their Save stays off) and never commits a browser's address bar. Chromium also ignores a text insert
+            // through the selected-text attribute (tested 2026-10-28: success, nothing inserted)
+            let before: String? = AXReader.attr(el, kAXValueAttribute)
+            if let err = key("cmd+a", pid: pid) { return err }
+            usleep(40_000)
+            typeAll(16, 20_000)
+            if !web { key("forwarddelete", pid: pid) }       // drops an address bar's inline completion after the typed text
+            guard var now = settledValue(el, from: before, expecting: t) else { return nil }       // a field that hides its value
+            if !landed(t, in: now) {      // a busy page can still drop keys: once more, slower
                 if let err = key("cmd+a", pid: pid) { return err }
                 usleep(40_000)
-                type(t, pid: pid)
-                usleep(150_000)
-                let now: String = AXReader.attr(el, kAXValueAttribute) ?? ""
-                return now.isEmpty || now.contains(String(t.prefix(20))) ? nil : "the field shows “\(now.prefix(60))” after typing"
+                typeAll(8, 40_000)
+                if !web { key("forwarddelete", pid: pid) }
+                guard let again = settledValue(el, from: now, expecting: t) else { return nil }
+                now = again
             }
-            // set the value directly when the field accepts it, else type it as keystrokes
-            if AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, t as CFString) == .success,
+            if landed(t, in: now) { return nil }
+            // keystrokes didn't land (some native fields): set the value directly
+            if !web, AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, t as CFString) == .success,
                (AXReader.attr(el, kAXValueAttribute) as String?) == t { return nil }
-            usleep(80_000)
-            if let err = key("cmd+a", pid: pid) { return err }
-            type(t, pid: pid)
-            return nil
+            return now.isEmpty ? "the field stayed empty: the keys didn't reach it" : "the field shows “\(now.prefix(60))” after typing"
         case "scroll_to":
             return AXUIElementPerformAction(el, "AXScrollToVisible" as CFString) == .success ? nil : "it can't be scrolled to"
         default:
@@ -89,13 +106,151 @@ enum Actor {
         }
     }
 
-    /// Inside a web page (an AXWebArea above it)?
-    static func isWeb(_ el: AXUIElement) -> Bool {
+    /// The web page an element is in (the AXWebArea above it), nil for native controls.
+    static func page(of el: AXUIElement) -> AXUIElement? {
         var cur: AXUIElement? = el
         for _ in 0..<40 {
-            guard let c = cur else { return false }
-            if (AXReader.attr(c, kAXRoleAttribute) as String?) == "AXWebArea" { return true }
+            guard let c = cur else { return nil }
+            if (AXReader.attr(c, kAXRoleAttribute) as String?) == "AXWebArea" { return c }
             cur = AXReader.attr(c, kAXParentAttribute)
+        }
+        return nil
+    }
+
+    /// A field's text once the keys are in: as soon as all of `text` is there, else when nothing more came in for 0.6 s
+    /// (1.5 s while it still shows `before`). A busy app takes keys in late and in bursts. nil when it hides its value.
+    private static func settledValue(_ el: AXUIElement, from before: String?, expecting text: String) -> String? {
+        var now: String? = AXReader.attr(el, kAXValueAttribute), still = 0
+        for _ in 0..<40 {                                    // at most 6 s
+            guard let v = now else { return nil }
+            if landed(text, in: v) { return v }
+            usleep(150_000)
+            let again: String? = AXReader.attr(el, kAXValueAttribute)
+            still = again == now ? still + 1 : 0
+            now = again
+            if still >= (now == before ? 10 : 4) { break }
+        }
+        return now
+    }
+
+    /// Whether all of `text` is in the field, ignoring the spaces and line breaks an editor may reflow.
+    /// shortcut: long text goes in as typed chunks, not a paste (restoring the clipboard after a paste means reading it,
+    /// which macOS 15.4+ asks the user about); switch if an editor keeps dropping keys
+    static func landed(_ text: String, in value: String) -> Bool {
+        let squash = { (s: String) in s.filter { !$0.isWhitespace } }
+        return squash(value).contains(squash(text))
+    }
+
+    /// A dropdown: opens it and presses the option titled `text` (or the first one starting with it). The open menu is an
+    /// AXMenu under the dropdown or the app, or the parent of the focused menu item.
+    private static func choose(_ text: String, in el: AXUIElement, pid: pid_t) -> String? {
+        let app = AXUIElementCreateApplication(pid)
+        let kids = { (e: AXUIElement) in (AXReader.attr(e, kAXChildrenAttribute) as [AXUIElement]?) ?? [] }
+        let isMenu = { (e: AXUIElement) in (AXReader.attr(e, kAXRoleAttribute) as String?) == "AXMenu" }
+        let options = { () -> [(el: AXUIElement, title: String)] in
+            let focused: AXUIElement? = AXReader.attr(app, kAXFocusedUIElementAttribute)
+            let above = focused.flatMap { AXReader.attr($0, kAXParentAttribute) as AXUIElement? }
+            let menu = kids(el).first(where: isMenu) ?? kids(app).first(where: isMenu) ?? above.flatMap { isMenu($0) ? $0 : nil }
+            return (menu.map(kids) ?? []).map { item in   // a browser's options carry their text as the value, native ones as the title
+                let name = AXReader.label(of: item)
+                return (el: item, title: name.isEmpty ? (AXReader.attr(item, kAXValueAttribute) as String? ?? "") : name)
+            }.filter { !$0.title.isEmpty }
+        }
+        if let err = perform("press", on: el, text: nil, pid: pid) { return err }
+        usleep(400_000)
+        var items = options()
+        if items.isEmpty {       // a browser can swallow a press that comes right after a pick
+            _ = perform("press", on: el, text: nil, pid: pid)
+            usleep(400_000)
+            items = options()
+        }
+        let want = text.lowercased()
+        guard let hit = items.first(where: { $0.title.lowercased() == want }) ?? items.first(where: { $0.title.lowercased().hasPrefix(want) }) else {
+            // no Escape without a menu: it would go to the page and can close the dialog being edited
+            if items.isEmpty { return "its menu can't be read: press it, then pick with up/down and Return" }
+            key("escape", pid: pid)
+            return "no option “\(text)”; it has " + items.map(\.title).joined(separator: ", ")
+        }
+        guard AXUIElementPerformAction(hit.el, kAXPressAction as CFString) == .success else { return "its “\(hit.title)” option can't be pressed" }
+        var now: String? = AXReader.attr(el, kAXValueAttribute), tries = 0
+        while let v = now, v != hit.title, tries < 10 {      // a browser shows the pick a moment later
+            usleep(150_000)
+            now = AXReader.attr(el, kAXValueAttribute)
+            tries += 1
+        }
+        guard let shown = now, shown != hit.title else { return nil }     // no value: a menu that runs a command
+        return "picked “\(hit.title)” but it shows “\(shown)”"
+    }
+
+    /// The focused control when Return on it may send or submit: a button, link or menu item (with its label), or a
+    /// text box: any text area, or a field in a web page. The browser's address bar and search fields aren't boxes.
+    static func focusedControl(pid: pid_t) -> (label: String, textBox: Bool)? {
+        guard let el: AXUIElement = AXReader.attr(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute) else { return nil }
+        let role: String = AXReader.attr(el, kAXRoleAttribute) ?? "", sub: String = AXReader.attr(el, kAXSubroleAttribute) ?? ""
+        if ["AXButton", "AXLink", "AXMenuItem"].contains(role) { return (AXReader.label(of: el), false) }
+        let box = role == "AXTextArea" || (["AXTextField", "AXComboBox"].contains(role) && page(of: el) != nil)
+        return box && sub != "AXSearchField" ? (AXReader.label(of: el), true) : nil
+    }
+
+    /// Web pages get one physical press, as a person would: a real click at the element's center when nothing covers it,
+    /// else focus + Return (Space for toggles). Chromium answers AXPress with success even when the page ignores it, and a
+    /// retry can't tell "ignored" from "slow" (a network reply), so nothing is pressed twice; the reply shows what changed.
+    private static func pressWeb(_ el: AXUIElement, pid: pid_t) -> String? {
+        AXUIElementPerformAction(el, "AXScrollToVisible" as CFString)
+        usleep(150_000)
+        if let f = AXReader.frame(el) {      // the center, else either end: an overlay on top can cover part of it
+            let inset = min(6, f.width / 4)
+            let spots = [CGPoint(x: f.midX, y: f.midY), CGPoint(x: f.minX + inset, y: f.midY), CGPoint(x: f.maxX - inset, y: f.midY)]
+            if let c = spots.first(where: { lands(on: el, at: $0) }) {
+                gesture { mouse(.mouseMoved, c); mouse(.leftMouseDown, c); mouse(.leftMouseUp, c) }
+                return nil
+            }
+        }
+        let toggle = ["AXCheckBox", "AXRadioButton"].contains(AXReader.attr(el, kAXRoleAttribute) as String? ?? "")
+        // Return goes to whatever has focus: a covering overlay's own button got it on a web page
+        guard takeFocus(el, pid: pid) else { return "something covers it and it didn't take focus, so nothing was pressed" }
+        return key(toggle ? "space" : "return", pid: pid)
+    }
+
+    /// Moves keyboard focus to `el` and checks it arrived: the focused element is `el` or inside it. Chromium answers
+    /// yes to a focus request it then ignores.
+    static func takeFocus(_ el: AXUIElement, pid: pid_t) -> Bool {
+        AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        for _ in 0..<5 {
+            usleep(50_000)
+            if holdsFocus(el, pid: pid) { return true }
+        }
+        return false
+    }
+
+    private static func holdsFocus(_ el: AXUIElement, pid: pid_t) -> Bool {
+        var cur: AXUIElement? = AXReader.attr(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute)
+        for _ in 0..<6 {
+            guard let c = cur else { return false }
+            if CFEqual(c, el) { return true }
+            cur = AXReader.attr(c, kAXParentAttribute)
+        }
+        return false
+    }
+
+    /// A web field that ignores a focus request still takes a click, when nothing covers it.
+    private static func clickFocus(_ el: AXUIElement, pid: pid_t) -> Bool {
+        guard let f = AXReader.frame(el) else { return false }
+        let c = CGPoint(x: f.midX, y: f.midY)
+        guard lands(on: el, at: c) else { return false }
+        gesture { mouse(.mouseMoved, c); mouse(.leftMouseDown, c); mouse(.leftMouseUp, c) }
+        usleep(100_000)
+        return holdsFocus(el, pid: pid)
+    }
+
+    /// Whether a click at `p` reaches `el` (or something inside it), not a window or overlay on top of it.
+    private static func lands(on el: AXUIElement, at p: CGPoint) -> Bool {
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(p.x), Float(p.y), &hit) == .success else { return false }
+        for _ in 0..<12 {
+            guard let h = hit else { return false }
+            if CFEqual(h, el) { return true }
+            hit = AXReader.attr(h, kAXParentAttribute)
         }
         return false
     }
@@ -140,19 +295,21 @@ enum Actor {
         return nil
     }
 
-    static func type(_ text: String, pid: pid_t) {
+    static func type(_ text: String, pid: pid_t, chunk size: Int = 16, pause: useconds_t = 20_000) {
         let src = CGEventSource(stateID: .hidSystemState)
         let units = Array(text.utf16)
         var i = 0
         while i < units.count {
-            let chunk = Array(units[i..<min(i + 16, units.count)])
+            var end = min(i + size, units.count)
+            if end < units.count, UTF16.isLeadSurrogate(units[end - 1]) { end += 1 }     // an emoji's two halves stay together
+            let chunk = Array(units[i..<end])
             for down in [true, false] {
                 guard let e = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: down) else { continue }
                 e.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
                 e.postToPid(pid)
             }
-            usleep(8_000)
-            i += 16
+            usleep(pause)
+            i = end
         }
     }
 

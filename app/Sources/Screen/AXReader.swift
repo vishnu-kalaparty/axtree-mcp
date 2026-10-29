@@ -51,19 +51,12 @@ enum AXReader {
         guard trusted else { return nil }
         refs?.begin(pid: pid)
         let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 1.0)
-        // Chromium / Electron apps only build their web accessibility tree when asked
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)   // a timeout set on one element covers only it; this covers all
+        // Electron builds its web tree only when asked (Chromium has no handler; reading it is enough there).
+        // AXEnhancedUserInterface stays untouched: Chromium debounces it by 2 s, so toggling it around a read cancels
+        // itself or flips the whole browser into full mode and back, and it breaks window moves.
         AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-        let enhanced: Bool = attr(app, "AXEnhancedUserInterface") ?? false
-        if !enhanced { AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) }
-        defer { if !enhanced { AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse) } }
-
-        // the focused window, unless it's a small overlay: then the app's largest window
-        let windows: [AXUIElement] = attr(app, kAXWindowsAttribute) ?? []
-        let focused: AXUIElement? = attr(app, kAXFocusedWindowAttribute) ?? attr(app, kAXMainWindowAttribute)
-        let area = { (w: AXUIElement) -> CGFloat in let f = frame(w) ?? .zero; return f.width * f.height }
-        guard let win = (focused.map { area($0) >= 300 * 250 } ?? false) ? focused : windows.max(by: { area($0) < area($1) }) ?? focused
-        else { return nil }
+        guard let win = mainWindow(app) else { return nil }
         let winFrame = frame(win)
         index?.reset(pid: pid, window: win)
         var out: [String] = []
@@ -77,15 +70,23 @@ enum AXReader {
             chars += l.count + 1
         }
 
+        // text in a browser reads the page itself, not the tabs, the toolbar or the hover status bubble
+        let page = mode == .text ? webArea(in: win) : nil
+        if let address = page.flatMap(FrontApp.address) { add("page: " + address) }
+        // an open dialog is read alone: the page behind it can't be used until it closes
+        let dialog = openDialog(app)
+        if let dialog { add("dialog: \(label(of: dialog).prefix(80)) (the page behind it isn't read)") }
+
         // web pages are read whole (scrolled-away parts too); native windows only what's on screen
-        func walk(_ el: AXUIElement, depth: Int, web: Bool = false) {
+        func walk(_ el: AXUIElement, depth: Int, web: Bool = false, inList: Bool = false) {
             if chars > maxChars || nodes > 6000 || Date() > deadline { truncated = true; return }
             nodes += 1
             let names = [kAXRoleAttribute, kAXSubroleAttribute, kAXValueAttribute, kAXTitleAttribute,
-                         kAXDescriptionAttribute, kAXChildrenAttribute, kAXPositionAttribute, kAXSizeAttribute] as CFArray
+                         kAXDescriptionAttribute, kAXChildrenAttribute, kAXPositionAttribute, kAXSizeAttribute,
+                         kAXSelectedAttribute, "AXExpanded", kAXEnabledAttribute] as CFArray
             var raw: CFArray?
             guard AXUIElementCopyMultipleAttributeValues(el, names, AXCopyMultipleAttributeOptions(rawValue: 0), &raw) == .success,
-                  let v = raw as? [AnyObject], v.count == 8 else { return }
+                  let v = raw as? [AnyObject], v.count == 11 else { return }
             let role = v[0] as? String ?? "", sub = v[1] as? String ?? ""
             let value = v[2] as? String ?? "", title = v[3] as? String ?? "", desc = v[4] as? String ?? ""
             let children = (v[5] as? [AXUIElement]) ?? []
@@ -95,8 +96,15 @@ enum AXReader {
 
             if role == "AXSecureTextField" || sub == "AXSecureTextField" { secure = true; return }  // never read passwords
             let label = !title.isEmpty ? title : !desc.isEmpty ? desc : ""
+            let state = stateNote(role: role, sub: sub, value: v[2], selected: v[8], expanded: v[9], enabled: v[10])
             switch role {
             case "AXStaticText":
+                // a list box's options (a typeahead's suggestions) are selectable text in Chromium: named, so a press
+                // picks one (a plain list's items can't be selected)
+                if inList, !value.isEmpty, CFGetTypeID(v[8]) == CFBooleanGetTypeID() {
+                    add("[option\(ref(el, "option", value))] \(value.prefix(80))\(state)")
+                    return
+                }
                 if mode == .text { add(value.isEmpty ? label : value); if !value.isEmpty { index?.add(el, value) } }
                 return
             case "AXHeading":
@@ -104,16 +112,17 @@ enum AXReader {
                 add("# " + t); return
             case "AXLink":
                 let t = label.isEmpty ? collectText(children) : label
-                if !t.isEmpty { add("[link\(ref(el, "link", t))] \(t)") }
+                if !t.isEmpty { add("[link\(ref(el, "link", t))] \(t)\(state)") }
                 return
             case "AXButton", "AXMenuButton", "AXPopUpButton", "AXTab", "AXRadioButton", "AXCheckBox", "AXDisclosureTriangle":
                 let t = label.isEmpty ? collectText(children) : label
-                if !t.isEmpty { add("[button\(ref(el, "button", t))] \(t)" + (role == "AXCheckBox" ? (value == "1" ? " ✓" : "") : "")) }
+                let chosen = role == "AXPopUpButton" && !value.isEmpty && value != t ? ": " + value : ""   // a dropdown's current choice
+                if !t.isEmpty { add("[button\(ref(el, "button", t))] \(t)\(chosen)\(state)") }
                 return
             case "AXTextField", "AXTextArea", "AXComboBox", "AXSearchField":
                 let shown = mode == .text ? String(value.prefix(600)) : ""
                 if mode == .text, role == "AXTextArea" { index?.add(el, String(value.prefix(4000))) }
-                add("[field\(ref(el, "field", label.isEmpty ? "field" : label))\(label.isEmpty ? "" : " " + label)] \(shown)")
+                add("[field\(ref(el, "field", label.isEmpty ? "field" : label))\(label.isEmpty ? "" : " " + label)]\(state) \(shown)")
                 return
             case "AXImage":                       // icons and files (Finder, desktops): named so they can be dragged
                 if mode == .outline, !label.isEmpty { add("[image\(ref(el, "image", label))] \(label)") }
@@ -124,14 +133,14 @@ enum AXReader {
                 return
             case "AXRow", "AXOutlineRow":         // list and table rows: one named line, the buttons inside still show
                 let t = !value.isEmpty ? value : !label.isEmpty ? label : collectText(children)
-                if mode == .outline, !t.isEmpty { add("[item\(ref(el, "item", t))] \(t.prefix(80))") }
+                if mode == .outline, !t.isEmpty { add("[item\(ref(el, "item", t))] \(t.prefix(80))\(state)") }
                 else if mode == .text, !value.isEmpty { add(value) }
             case "AXGroup" where mode == .outline && !label.isEmpty:   // labelled groups: cards, tiles, drop zones
                 add("[group\(ref(el, "group", label))] \(label.prefix(80))")
             default:
                 if mode == .text, role == "AXCell", !value.isEmpty { add(value) }
             }
-            for c in children { walk(c, depth: depth + 1, web: web) }
+            for c in children { walk(c, depth: depth + 1, web: web, inList: role == "AXList") }
         }
 
         // " e12": a short name Claude can act on (empty when no table was passed)
@@ -140,20 +149,108 @@ enum AXReader {
             return " " + refs.id(el, kind: kind, label: label)
         }
 
-        func collectText(_ kids: [AXUIElement], budget: Int = 3) -> String {
-            var parts: [String] = []
-            for k in kids.prefix(8) {
-                let v: String? = attr(k, kAXValueAttribute) ?? attr(k, kAXTitleAttribute)
-                if let v, !v.isEmpty { parts.append(v) }
-                else if budget > 0, let gk: [AXUIElement] = attr(k, kAXChildrenAttribute) {
-                    let t = collectText(gk, budget: budget - 1); if !t.isEmpty { parts.append(t) }
-                }
-            }
-            return parts.joined(separator: " ")
-        }
-
-        walk(win, depth: 0)
+        walk(dialog ?? page ?? win, depth: 0, web: dialog.map { Actor.page(of: $0) != nil } ?? false)
         return Result(text: out.joined(separator: "\n"), nodes: nodes, hasPasswordField: secure, truncated: truncated)
+    }
+
+    /// The dialog or sheet that holds keyboard focus: a web page's dialog, a native sheet. nil when focus is elsewhere.
+    static func openDialog(_ app: AXUIElement) -> AXUIElement? {
+        var cur: AXUIElement? = attr(app, kAXFocusedUIElementAttribute)
+        for _ in 0..<40 {
+            guard let c = cur else { return nil }
+            let role: String = attr(c, kAXRoleAttribute) ?? "", sub: String = attr(c, kAXSubroleAttribute) ?? ""
+            if role == "AXSheet" || sub == "AXApplicationDialog" || sub == "AXApplicationAlertDialog" { return c }
+            if role == "AXWebArea" || role == "AXWindow" { return nil }
+            cur = attr(c, kAXParentAttribute)
+        }
+        return nil
+    }
+
+    static func collectText(_ kids: [AXUIElement], budget: Int = 3) -> String {
+        var parts: [String] = []
+        for k in kids.prefix(8) {
+            let v: String? = attr(k, kAXValueAttribute) ?? attr(k, kAXTitleAttribute)
+            if let v, !v.isEmpty { parts.append(v) }
+            else if budget > 0, let gk: [AXUIElement] = attr(k, kAXChildrenAttribute) {
+                let t = collectText(gk, budget: budget - 1); if !t.isEmpty { parts.append(t) }
+            }
+        }
+        return parts.joined(separator: " ")
+    }
+
+    /// An element's name: its title or description, else the text inside it (web buttons keep it in children).
+    static func label(of el: AXUIElement) -> String {
+        let named: String? = attr(el, kAXTitleAttribute) ?? attr(el, kAXDescriptionAttribute)
+        return named.flatMap { $0.isEmpty ? nil : $0 } ?? collectText(attr(el, kAXChildrenAttribute) ?? [])
+    }
+
+    /// " (on)", " (selected)", " (expanded)", " (disabled)" from the same batched read. A checkbox's or radio's
+    /// AXValue is a number (1 on, 0 off, 2 mixed); tabs and rows say it through AXSelected.
+    static func stateNote(role: String, sub: String, value: AnyObject, selected: AnyObject, expanded: AnyObject, enabled: AnyObject) -> String {
+        func flag(_ o: AnyObject) -> Bool? { CFGetTypeID(o) == CFBooleanGetTypeID() ? (o as? Bool) : nil }
+        let n = CFGetTypeID(value) == CFNumberGetTypeID() ? (value as? Int) : nil
+        var s: [String] = []
+        if role == "AXCheckBox" || sub == "AXSwitch" {
+            if let n { s.append(n == 1 ? "on" : n == 2 ? "mixed" : "off") }
+        } else if (role == "AXRadioButton" && n == 1) || flag(selected) == true {
+            s.append("selected")
+        }
+        if flag(expanded) == true { s.append("expanded") }      // Chromium says false on every element, so only true is news
+        if flag(enabled) == false { s.append("disabled") }
+        return s.isEmpty ? "" : " (" + s.joined(separator: ", ") + ")"
+    }
+
+    /// The focused window, unless it's a small overlay: then the app's largest window.
+    static func mainWindow(_ app: AXUIElement) -> AXUIElement? {
+        let windows: [AXUIElement] = attr(app, kAXWindowsAttribute) ?? []
+        let focused: AXUIElement? = attr(app, kAXFocusedWindowAttribute) ?? attr(app, kAXMainWindowAttribute)
+        let area = { (w: AXUIElement) -> CGFloat in let f = frame(w) ?? .zero; return f.width * f.height }
+        return (focused.map { area($0) >= 300 * 250 } ?? false) ? focused : windows.max(by: { area($0) < area($1) }) ?? focused
+    }
+
+    /// The window's page (its first web area), found without walking into it.
+    static func webArea(in win: AXUIElement) -> AXUIElement? {
+        var queue: [(AXUIElement, Int)] = [(win, 0)], seen = 0
+        while !queue.isEmpty, seen < 400 {
+            let (el, depth) = queue.removeFirst()
+            seen += 1
+            if (attr(el, kAXRoleAttribute) as String?) == "AXWebArea" { return el }
+            if depth < 10, let kids: [AXUIElement] = attr(el, kAXChildrenAttribute) { queue += kids.map { ($0, depth + 1) } }
+        }
+        return nil
+    }
+
+    /// Waits until the window's page stops changing: AXLoaded and AXLoadingProgress say done and two element counts
+    /// 250 ms apart match (Chromium sends no layout or children-changed notice). Without a page: a short pause.
+    /// false = still changing when the time ran out.
+    static func settle(pid: pid_t, timeout: TimeInterval = 5) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 1.0)
+        let start = Date()
+        Thread.sleep(forTimeInterval: 0.15)
+        guard let win = mainWindow(app), var page = webArea(in: win) else { Thread.sleep(forTimeInterval: 0.25); return true }
+        var last = -1
+        while Date().timeIntervalSince(start) < timeout {
+            var n = count(page)
+            if n == 0, let fresh = webArea(in: win) { page = fresh; n = count(page) }   // a new document replaced the page
+            let loaded: Bool? = attr(page, "AXLoaded")
+            let progress: Double? = attr(page, "AXLoadingProgress")
+            if loaded != false, (progress ?? 1) >= 0.999, n > 0, n == last { return true }
+            last = n
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        return false
+    }
+
+    /// How many elements a page holds, in one call (the search VoiceOver's rotor uses; Chromium and WebKit answer it).
+    static func count(_ page: AXUIElement) -> Int {
+        // shortcut: a page with more than 20,000 elements counts the same twice and reads as settled once loaded
+        let query: [String: Any] = ["AXSearchKey": "AXAnyTypeSearchKey", "AXResultsLimit": 20_000,
+                                    "AXDirection": "AXDirectionNext", "AXVisibleOnly": false]
+        var found: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(page, "AXUIElementsForSearchPredicate" as CFString, query as CFDictionary, &found) == .success
+        else { return (attr(page, kAXChildrenAttribute) as [AXUIElement]?)?.count ?? 0 }   // shortcut: counts top level only, walk when an app lacks the search
+        return (found as? [AXUIElement])?.count ?? 0
     }
 
     static func attr<T>(_ el: AXUIElement, _ name: String) -> T? {
