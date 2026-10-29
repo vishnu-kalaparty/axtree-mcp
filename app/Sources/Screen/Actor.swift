@@ -81,6 +81,7 @@ enum Actor {
             // (their Save stays off) and never commits a browser's address bar. Chromium also ignores a text insert
             // through the selected-text attribute (tested 2026-10-28: success, nothing inserted)
             let before: String? = AXReader.attr(el, kAXValueAttribute)
+            if t.count > 200, paste(lines.joined(separator: role == "AXTextArea" ? "\n" : " "), expecting: t, in: el, from: before, pid: pid) { return nil }
             if let err = key("cmd+a", pid: pid) { return err }
             usleep(40_000)
             typeAll(16, 20_000)
@@ -119,7 +120,7 @@ enum Actor {
 
     /// A field's text once the keys are in: as soon as all of `text` is there, else when nothing more came in for 0.6 s
     /// (1.5 s while it still shows `before`). A busy app takes keys in late and in bursts. nil when it hides its value.
-    private static func settledValue(_ el: AXUIElement, from before: String?, expecting text: String) -> String? {
+    private static func settledValue(_ el: AXUIElement, from before: String?, expecting text: String, idle: Int = 10) -> String? {
         var now: String? = AXReader.attr(el, kAXValueAttribute), still = 0
         for _ in 0..<40 {                                    // at most 6 s
             guard let v = now else { return nil }
@@ -128,17 +129,45 @@ enum Actor {
             let again: String? = AXReader.attr(el, kAXValueAttribute)
             still = again == now ? still + 1 : 0
             now = again
-            if still >= (now == before ? 10 : 4) { break }
+            if still >= (now == before ? idle : 4) { break }
         }
         return now
     }
 
     /// Whether all of `text` is in the field, ignoring the spaces and line breaks an editor may reflow.
-    /// shortcut: long text goes in as typed chunks, not a paste (restoring the clipboard after a paste means reading it,
-    /// which macOS 15.4+ asks the user about); switch if an editor keeps dropping keys
     static func landed(_ text: String, in value: String) -> Bool {
         let squash = { (s: String) in s.filter { !$0.isWhitespace } }
         return squash(value).contains(squash(text))
+    }
+
+    /// Long text goes in as one paste, not keys: the clipboard's items are saved, `flat` goes on it marked transient and
+    /// concealed (clipboard managers skip it), ⌘V goes to the app, and the items come back after 150 ms unless the user
+    /// copied something meanwhile. false when the field didn't take it (unchanged after about 1 s): the caller types it.
+    private static func paste(_ flat: String, expecting text: String, in el: AXUIElement, from before: String?, pid: pid_t) -> Bool {
+        let board = NSPasteboard.general
+        let saved = (board.pasteboardItems ?? []).map { item in item.types.compactMap { t in item.data(forType: t).map { (t, $0) } } }
+        let mine = NSPasteboardItem()
+        mine.setString(flat, forType: .string)
+        for marker in ["org.nspasteboard.TransientType", "org.nspasteboard.ConcealedType"] { mine.setData(Data(), forType: .init(marker)) }
+        board.clearContents()
+        board.writeObjects([mine])
+        let written = board.changeCount
+        defer {
+            usleep(150_000)
+            if board.changeCount == written {
+                board.clearContents()
+                board.writeObjects(saved.map { types in
+                    let item = NSPasteboardItem()
+                    for (type, data) in types { item.setData(data, forType: type) }
+                    return item
+                })
+            }
+        }
+        guard key("cmd+a", pid: pid) == nil else { return false }
+        usleep(40_000)
+        guard key("cmd+v", pid: pid) == nil else { return false }
+        guard let now = settledValue(el, from: before, expecting: text, idle: 6) else { return true }     // a field that hides its value
+        return landed(text, in: now)
     }
 
     /// A dropdown: opens it and presses the option titled `text` (or the first one starting with it). The open menu is an
