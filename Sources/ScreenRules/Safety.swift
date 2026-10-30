@@ -96,6 +96,12 @@ public enum Safety {
         return sends || key == "space" ? .byFocus : .none
     }
 
+    /// Whether a key press types text or pastes it: a plain character (shift allowed) or Cmd+V. Refused in a password field.
+    public static func keyTypesText(_ combo: String) -> Bool {
+        let (mods, key) = parse(combo)
+        return (key.count == 1 && mods.isSubset(of: ["shift"])) || (key == "v" && mods == ["cmd"])
+    }
+
     // MARK: links
 
     /// Why a link needs a look before it opens, or nil: it carries a query or fragment, its path is long or has a random-looking

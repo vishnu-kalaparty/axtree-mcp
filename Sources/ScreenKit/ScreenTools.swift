@@ -162,6 +162,17 @@ public final class ScreenTools {
                 if lit { try? await Task.sleep(nanoseconds: 450_000_000) }
                 return Step(text: Safety.moneyRefusal, failed: true)
             }
+            // Guided mode: the user clicks it, the tool does not (the ring is on it). The re-read after it confirms what changed.
+            if host.guided, !scope.addon, ["press", "double_click"].contains(action) {
+                guard let frame = await Task.detached(operation: { AXReader.frame(now) }).value else {
+                    return Step(text: "\(what) has no position on screen, so it can't be shown. Say in words where the user should click.", failed: true)
+                }
+                switch await host.waitForClick(on: frame, what: what) {
+                case .clicked: return Step(text: "The user clicked it (\(what)).", settle: true)
+                case .skipped: return Step(text: "The user skipped this step and did not click \(what).")
+                case .stopped: return Step(text: "The user stopped the guide. Stop here.", failed: true)
+                }
+            }
             if ["press", "double_click"].contains(action), Safety.isFinal(live) || Safety.isFinal(what) {
                 let choice = await askUser(ScreenAsk(title: "\(action == "press" ? "Click" : "Double-click") \(what) in \(a.name)?", detail: "this sends or submits · found by its label · \(ref)",
                                                    options: [("no", "Deny"), ("once", "Allow once ⏎")], enterKey: "once"), scope)
@@ -183,6 +194,9 @@ public final class ScreenTools {
             // Return with a modifier, Cmd+Delete and Ctrl+J / Ctrl+M always ask. Return or Space on a focused send/submit
             // button is the same click, and Return in a message box or a web form's field sends or submits too, so those
             // ask by what has focus; a focus that can't be read asks as well
+            if Safety.keyTypesText(combo), await Task.detached(operation: { Actor.focusedIsSecure(pid: pid) }).value {
+                return Step(text: Actor.passwordRefusal, failed: true)
+            }
             var ask: (what: String, why: String)?
             switch Safety.keyRisk(combo) {
             case .none: break

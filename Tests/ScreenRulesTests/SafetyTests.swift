@@ -24,6 +24,12 @@ private let long = String(repeating: "x", count: 70) + " submit"
         #expect(!Safety.isMoney(label))
     }
 
+    @Test(arguments: [("a", true), ("A", true), ("shift+a", true), ("1", true), ("cmd+v", true), ("space", false), ("tab", false), ("return", false),
+                      ("cmd+c", false), ("cmd+a", false), ("ctrl+a", false), ("shift+tab", false), ("escape", false)])
+    func keysThatTypeText(combo: String, types: Bool) {
+        #expect(Safety.keyTypesText(combo) == types)
+    }
+
     @Test(arguments: ["Next", "Cancel", "Done", "Sending…", "Submitted", "Back", "Disconnect"])
     func otherLabelsDoNotAsk(label: String) {
         #expect(!Safety.isFinal(label))

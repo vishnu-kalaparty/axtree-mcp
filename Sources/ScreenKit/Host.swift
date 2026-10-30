@@ -23,6 +23,9 @@ public struct ToolResult {
     }
 }
 
+/// How a guided wait ended: the user clicked the element, skipped the step, or stopped the guide.
+public enum ClickWait { case clicked, skipped, stopped }
+
 /// What the screen tools need from whoever hosts them: cards and their answers, notes, the status text, the navigate
 /// spotlight, and the spoken explain. The tools decide when to ask (`ScreenRules.Safety`); the host only shows the card
 /// and returns the key picked, so it has no way to skip a check.
@@ -40,4 +43,11 @@ public protocol ScreenHost: AnyObject {
     func explain(_ index: TextIndex)                   // a spoken read's text, for the explain frame
     func didRead(_ mode: String, tokens: Int, ms: Int) // what the turn's last read cost, for the metrics
     func screenSize(containing cg: CGRect) -> CGSize?  // the size of the screen holding most of an Accessibility (CG) frame; nil: none
+    var guided: Bool { get }                           // Guided mode: a press or click is the user's, not the tool's
+    func waitForClick(on cgFrame: CGRect, what: String) async -> ClickWait    // rings the frame and waits for the user's own click in it
+}
+
+public extension ScreenHost {
+    var guided: Bool { false }
+    func waitForClick(on cgFrame: CGRect, what: String) async -> ClickWait { .clicked }
 }

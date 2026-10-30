@@ -19,6 +19,7 @@ import Carbon.HIToolbox
 
     public static func perform(_ action: String, on el: AXUIElement, text: String?, pid: pid_t, pointer: Pointer = Pointer()) -> String? {   // nil = done
         AXUIElementSetMessagingTimeout(el, 1.0)
+        if ["type", "set_value"].contains(action), isSecure(el) { return passwordRefusal }
         switch action {
         case "drag_to":
             guard let to = pointer.to, let a = AXReader.frame(el), let b = AXReader.frame(to) else { return "no position for one of the elements" }
@@ -199,6 +200,18 @@ import Carbon.HIToolbox
 
     /// The focused control when Return on it may send or submit: a button, link or menu item (with its label), or a
     /// text box: any text area, or a field in a web page. The browser's address bar and search fields aren't boxes.
+    /// A password field (the screen tools never type into one: the user does).
+    static func isSecure(_ el: AXUIElement) -> Bool {
+        (AXReader.attr(el, kAXRoleAttribute) as String?) == "AXSecureTextField" || (AXReader.attr(el, kAXSubroleAttribute) as String?) == "AXSecureTextField"
+    }
+
+    static func focusedIsSecure(pid: pid_t) -> Bool {
+        let el: AXUIElement? = AXReader.attr(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute)
+        return el.map(isSecure) ?? false
+    }
+
+    static let passwordRefusal = "That is a password field: the user types it themselves. Show them where and wait; never type it."
+
     static func focusedControl(pid: pid_t) -> (label: String, textBox: Bool)? {
         guard let el: AXUIElement = AXReader.attr(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute) else { return nil }
         let role: String = AXReader.attr(el, kAXRoleAttribute) ?? "", sub: String = AXReader.attr(el, kAXSubroleAttribute) ?? ""
