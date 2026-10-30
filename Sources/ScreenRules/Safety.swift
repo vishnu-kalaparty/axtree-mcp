@@ -10,15 +10,24 @@ public enum Safety {
 
     /// Words that send, submit, pay or delete, whole words in any case, with the same words in a few other languages.
     private static let finalWords = [
-        "send", "submit", "apply", "pay", "buy", "order", "purchase", "checkout", "check out", "place", "place order", "confirm",
+        "send", "submit", "apply", "order", "place", "confirm",
         "delete", "remove", "post", "publish", "reply", "book", "authorize", "authorise", "allow", "approve", "accept", "agree",
-        "subscribe", "donate", "install", "connect", "withdraw", "transfer", "finish", "erase", "empty trash", "move to trash",
+        "subscribe", "donate", "install", "connect", "finish", "erase", "empty trash", "move to trash",
         "don't save", "sign",
-        "enviar", "senden", "envoyer", "payer", "pagar", "bezahlen", "löschen", "eliminar", "supprimer",
+        "enviar", "senden", "envoyer", "löschen", "eliminar", "supprimer",
     ]
     /// Scripts with no spaces between words: matched anywhere in the label.
-    private static let finalCJK = ["送信", "发送", "提交", "付款"]
+    private static let finalCJK = ["送信", "发送", "提交"]
     private static let finalPattern = "(?<![\\p{L}\\p{N}])(" + finalWords.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|") + ")(?![\\p{L}\\p{N}])"
+
+    /// Money and trades: never done for anyone (no card), whole words like `finalWords`. Checked before `isFinal`.
+    private static let moneyWords = [
+        "pay", "pay now", "buy", "buy now", "purchase", "checkout", "check out", "place order", "complete order", "transfer",
+        "send money", "trade", "sell", "withdraw",
+        "payer", "pagar", "bezahlen", "comprar", "kaufen", "acheter", "vender", "verkaufen", "vendre", "transferir", "überweisen",
+    ]
+    private static let moneyCJK = ["付款", "支付", "购买", "出售"]
+    private static let moneyPattern = "(?<![\\p{L}\\p{N}])(" + moneyWords.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|") + ")(?![\\p{L}\\p{N}])"
 
     /// Letters from other alphabets that look like Latin ones (Cyrillic and Greek), folded to the Latin letter.
     private static let lookalikes: [Character: Character] = [
@@ -44,6 +53,15 @@ public enum Safety {
         let s = normalize(label)
         return finalCJK.contains { s.contains($0) } || s.range(of: finalPattern, options: .regularExpression) != nil
     }
+
+    /// Whether a control with this label pays, buys, sells, trades or moves money: always refused, in every session.
+    public static func isMoney(_ label: String) -> Bool {
+        let s = normalize(label)
+        return moneyCJK.contains { s.contains($0) } || s.range(of: moneyPattern, options: .regularExpression) != nil
+    }
+
+    /// What the tool result says when a money label is refused.
+    public static let moneyRefusal = "Payments and trades stay with the user: the host app never presses a control that pays, buys, sells, trades or moves money. The element is ringed so the user can see where."
 
     // MARK: keys
 

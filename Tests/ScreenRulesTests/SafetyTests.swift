@@ -5,12 +5,23 @@ import ScreenRules
 private let long = String(repeating: "x", count: 70) + " submit"
 
 @Suite struct SafetyTests {
-    @Test(arguments: ["Send", "Sub\u{200B}mit", "Sub\u{00AD}mit", "Pay\u{2060}ment pay", "Ѕend", "\u{FF33}end", "Submit application", long,
-                      "送信", "メール送信", "发送", "提交", "付款", "Enviar", "Senden", "Envoyer", "Payer", "Pagar", "Bezahlen", "Löschen",
-                      "Eliminar", "Supprimer", "Authorize", "Allow", "Approve", "Accept", "Subscribe", "Donate", "Install", "Withdraw",
-                      "Finish", "Move to Trash", "Empty Trash", "Erase", "Don't Save", "Don’t Save", "Place order", "Confirm", "Delete"])
+    @Test(arguments: ["Send", "Sub\u{200B}mit", "Sub\u{00AD}mit", "Ѕend", "\u{FF33}end", "Submit application", long,
+                      "送信", "メール送信", "发送", "提交", "Enviar", "Senden", "Envoyer", "Löschen",
+                      "Eliminar", "Supprimer", "Authorize", "Allow", "Approve", "Accept", "Subscribe", "Donate", "Install",
+                      "Finish", "Move to Trash", "Empty Trash", "Erase", "Don't Save", "Don’t Save", "Confirm", "Order", "Delete"])
     func finalLabelsAsk(label: String) {
         #expect(Safety.isFinal(label))
+    }
+
+    @Test(arguments: ["Pay", "Pay now", "Buy", "BUY NOW", "Purchase", "Checkout", "Check  out", "Place order", "Complete order", "Transfer",
+                      "Send money", "Trade", "Sell", "Withdraw", "Pay\u{2060}ment pay", "Ѕell", "付款", "支付", "Payer", "Pagar", "Bezahlen", "Kaufen", "Comprar"])
+    func moneyLabelsAreDenied(label: String) {
+        #expect(Safety.isMoney(label))
+    }
+
+    @Test(arguments: ["Send", "Submit", "Apply", "Delete", "Next", "Payment", "Payments settings", "Trader Joe's", "Order", "Cancel", "Sending…"])
+    func otherLabelsAreNotMoney(label: String) {
+        #expect(!Safety.isMoney(label))
     }
 
     @Test(arguments: ["Next", "Cancel", "Done", "Sending…", "Submitted", "Back", "Disconnect"])

@@ -158,6 +158,10 @@ public final class ScreenTools {
             // from the read are tested whole (a page can relabel a button after the read)
             let now = el
             let live = ["press", "double_click"].contains(action) ? await Task.detached(operation: { AXReader.label(of: now) }).value : ""
+            if ["press", "double_click"].contains(action), Safety.isMoney(live) || Safety.isMoney(what) {    // the ring above already shows where
+                if lit { try? await Task.sleep(nanoseconds: 450_000_000) }
+                return Step(text: Safety.moneyRefusal, failed: true)
+            }
             if ["press", "double_click"].contains(action), Safety.isFinal(live) || Safety.isFinal(what) {
                 let choice = await askUser(ScreenAsk(title: "\(action == "press" ? "Click" : "Double-click") \(what) in \(a.name)?", detail: "this sends or submits · found by its label · \(ref)",
                                                    options: [("no", "Deny"), ("once", "Allow once ⏎")], enterKey: "once"), scope)
@@ -185,6 +189,7 @@ public final class ScreenTools {
             case .always: ask = ("", "this may send, submit or delete")
             case .byFocus:
                 if let f = await Task.detached(operation: { Actor.focusedControl(pid: pid) }).value {
+                    if !f.textBox, Safety.isMoney(f.label) { return Step(text: Safety.moneyRefusal, failed: true) }
                     if f.textBox ? Safety.parse(combo).key != "space" : Safety.isFinal(f.label) {
                         ask = (f.textBox ? " on the text box “\(f.label.prefix(40))”" : " on “\(f.label)”",
                                f.textBox ? "Return here may send or submit" : "this sends or submits · the focused button")
