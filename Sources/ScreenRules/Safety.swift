@@ -21,12 +21,13 @@ public enum Safety {
     private static let finalPattern = "(?<![\\p{L}\\p{N}])(" + finalWords.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|") + ")(?![\\p{L}\\p{N}])"
 
     /// Money and trades: never done for anyone (no card), whole words like `finalWords`. Checked before `isFinal`.
+    /// A bare "Payment" is refused only as the whole label: "Payment history" is a link, not a payment.
     private static let moneyWords = [
         "pay", "pay now", "buy", "buy now", "purchase", "checkout", "check out", "place order", "complete order", "transfer",
-        "send money", "trade", "sell", "withdraw",
+        "send money", "trade", "sell", "withdraw", "place your order", "make payment", "submit payment",
         "payer", "pagar", "bezahlen", "comprar", "kaufen", "acheter", "vender", "verkaufen", "vendre", "transferir", "überweisen",
     ]
-    private static let moneyCJK = ["付款", "支付", "购买", "出售"]
+    private static let moneyCJK = ["付款", "支付", "购买", "出售", "購入", "支払い", "결제", "구매"]
     private static let moneyPattern = "(?<![\\p{L}\\p{N}])(" + moneyWords.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|") + ")(?![\\p{L}\\p{N}])"
 
     /// Letters from other alphabets that look like Latin ones (Cyrillic and Greek), folded to the Latin letter.
@@ -57,7 +58,7 @@ public enum Safety {
     /// Whether a control with this label pays, buys, sells, trades or moves money: always refused, in every session.
     public static func isMoney(_ label: String) -> Bool {
         let s = normalize(label)
-        return moneyCJK.contains { s.contains($0) } || s.range(of: moneyPattern, options: .regularExpression) != nil
+        return s == "payment" || s == "payments" || moneyCJK.contains { s.contains($0) } || s.range(of: moneyPattern, options: .regularExpression) != nil
     }
 
     /// What the tool result says when a money label is refused.

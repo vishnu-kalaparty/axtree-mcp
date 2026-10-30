@@ -14,12 +14,13 @@ private let long = String(repeating: "x", count: 70) + " submit"
     }
 
     @Test(arguments: ["Pay", "Pay now", "Buy", "BUY NOW", "Purchase", "Checkout", "Check  out", "Place order", "Complete order", "Transfer",
-                      "Send money", "Trade", "Sell", "Withdraw", "Pay\u{2060}ment pay", "Ѕell", "付款", "支付", "Payer", "Pagar", "Bezahlen", "Kaufen", "Comprar"])
+                      "Send money", "Trade", "Sell", "Withdraw", "Pay\u{2060}ment pay", "Ѕell", "付款", "支付", "Payer", "Pagar", "Bezahlen", "Kaufen", "Comprar",
+                      "Place your order", "Payment", "payments", "Make payment", "Submit payment", "購入", "お支払い", "결제", "구매하기"])
     func moneyLabelsAreDenied(label: String) {
         #expect(Safety.isMoney(label))
     }
 
-    @Test(arguments: ["Send", "Submit", "Apply", "Delete", "Next", "Payment", "Payments settings", "Trader Joe's", "Order", "Cancel", "Sending…"])
+    @Test(arguments: ["Send", "Submit", "Apply", "Delete", "Next", "Payment history", "Payments settings", "Make a note", "Trader Joe's", "Order", "Cancel", "Sending…"])
     func otherLabelsAreNotMoney(label: String) {
         #expect(!Safety.isMoney(label))
     }
