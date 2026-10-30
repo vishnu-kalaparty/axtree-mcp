@@ -38,7 +38,7 @@ extension ScreenTools {
             let ok = await askShot(a, "The text tree is nearly empty, so this reads the window by on-device OCR · no image is sent · asked every time", scope)
             if ok, !WindowShot.allowed { WindowShot.askForPermission() }
             if ok, let img = await WindowShot.capture(pid: pid) {
-                let text = await Task.detached { WindowShot.ocr(img) }.value
+                let text = await Task.detached { Safety.sanitize(WindowShot.ocr(img)) }.value      // page text: no angle marks to close a wrapper tag
                 result = AXReader.Result(text: text, nodes: 0, hasPasswordField: false, truncated: false)
                 source = "OCR"
             }
