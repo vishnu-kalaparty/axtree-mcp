@@ -30,7 +30,7 @@ class FakeScreen:
     def __init__(self) -> None:
         self.log: list[Call] = []
         self.granted = True
-        self.front_pid: int | None = None
+        self._used: list[int] = []  # apps in the order they came to the front
         self.host_pid: int | None = None
         self.still_changing = False
         self._windows: dict[int, _Window] = {}
@@ -81,8 +81,20 @@ class FakeScreen:
     def apps(self) -> list[App]:
         return [w.app for w in self._windows.values()]
 
+    @property
+    def front_pid(self) -> int | None:
+        return self._used[-1] if self._used else None
+
+    @front_pid.setter
+    def front_pid(self, pid: int) -> None:
+        self._used.append(pid)
+
     def front_app(self) -> App | None:
-        return self._windows[self.front_pid].app if self.front_pid in self._windows else None
+        pid = next((p for p in reversed(self._used) if p != self.host_pid), None)
+        return self._windows[pid].app if pid in self._windows else None
+
+    def title(self, pid: int) -> str:
+        return self._windows[pid].title
 
     def host_app(self) -> App | None:
         return self._windows[self.host_pid].app if self.host_pid in self._windows else None

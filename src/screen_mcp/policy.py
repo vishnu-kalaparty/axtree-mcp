@@ -1,0 +1,63 @@
+"""The switches as one value, and the two small tables of apps the rules know about."""
+
+from dataclasses import dataclass
+from typing import Literal
+
+from screen_mcp.backends.base import App
+
+# Apps that hold secrets: they give their name and nothing else. Bundle ids.
+PRIVATE_APPS = frozenset(
+    {
+        "com.apple.keychainaccess",
+        "com.apple.passwords",
+        "com.1password.1password",
+        "com.agilebits.onepassword7",
+        "com.bitwarden.desktop",
+        "org.keepassxc.keepassxc",
+        "com.lastpass.lastpass",
+        "com.dashlane.dashlanephonefinal",
+    }
+)
+# Terminal apps: typing into a shell is running code. Bundle ids.
+TERMINAL_APPS = frozenset(
+    {
+        "com.apple.terminal",
+        "com.googlecode.iterm2",
+        "dev.warp.warp-stable",
+        "net.kovidgoyal.kitty",
+        "org.alacritty",
+        "com.mitchellh.ghostty",
+        "com.github.wez.wezterm",
+        "co.zeit.hyper",
+    }
+)
+
+Confirm = Literal["risky", "all", "none"]
+
+
+def _ids(app: App) -> set[str]:
+    return {app.bundle_id.lower(), app.name.lower()} - {""}
+
+
+@dataclass(frozen=True)
+class Policy:
+    read_only: bool = False
+    confirm: Confirm = "risky"
+    apps: frozenset[str] = frozenset()  # empty: every app that is not private
+    private: frozenset[str] = frozenset()  # added to PRIVATE_APPS, by bundle id or name
+    allow_terminals: bool = False
+    no_capture: bool = False
+    quiet_when_running: str = ""  # a bundle id: while it runs, the host comes forward late
+
+    def is_private(self, app: App) -> bool:
+        return bool(_ids(app) & (PRIVATE_APPS | {p.lower() for p in self.private}))
+
+    def block(self, app: App, acting: bool) -> str | None:
+        """Why the app may not be used, or None."""
+        if self.apps and not _ids(app) & {a.lower() for a in self.apps}:
+            return f"{app.name} is not in the allowed apps"
+        if self.is_private(app):
+            return f"{app.name} is a private app"
+        if acting and not self.allow_terminals and app.bundle_id.lower() in TERMINAL_APPS:
+            return f"{app.name} is a terminal, and acting in terminals is switched off"
+        return None

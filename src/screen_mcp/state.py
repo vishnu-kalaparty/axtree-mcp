@@ -1,0 +1,147 @@
+"""What one run remembers: element names, the last read of each window, the grants the user gave,
+and the question that brought the host app forward."""
+
+import asyncio
+import secrets
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Literal, Protocol
+
+from screen_mcp import replies
+from screen_mcp.backends.base import App, Backend, Unresponsive
+from screen_mcp.core import fold
+from screen_mcp.core.diff import Unchanged, compare
+from screen_mcp.core.outline import outline
+from screen_mcp.core.refs import RefTable
+from screen_mcp.core.text import wrap
+from screen_mcp.policy import Policy
+
+Mode = Literal["outline", "text"]
+LATE = 20.0  # seconds the user has before the host app comes forward, when it is held back
+
+
+class Timer(Protocol):
+    def after(self, delay: float, fn: Callable[[], None]) -> Callable[[], None]:
+        """Run `fn` after `delay` seconds. Returns a function that cancels it."""
+        ...
+
+
+class LoopTimer:
+    def after(self, delay: float, fn: Callable[[], None]) -> Callable[[], None]:
+        return asyncio.get_running_loop().call_later(delay, fn).cancel
+
+
+@dataclass
+class Read:
+    app: App
+    title: str
+    lines: list[str]
+    omitted: int
+
+
+class State:
+    def __init__(self, backend: Backend, policy: Policy, timer: Timer | None = None) -> None:
+        self.backend, self.policy = backend, policy
+        self.timer: Timer = timer or LoopTimer()
+        self.refs = RefTable()
+        self.last: dict[tuple[int, Mode], list[str]] = {}
+        self._granted: set[tuple[int, float]] = set()  # processes the user allowed for this run
+        self._open: set[str] = set()  # questions asked and not yet answered
+        self._cancel: dict[str, Callable[[], None]] = {}
+        self._brought: set[str] = set()
+
+    # apps and reads
+
+    def app(self, pid: int) -> App | None:
+        return next((a for a in self.backend.apps() if a.pid == pid), None)
+
+    def pick(self, name: str | None) -> App | str:
+        """The named app, or the one the user used last before this server's host; or a reason."""
+        apps = self.backend.apps()
+        if name:
+            found = [a for a in apps if name.lower() in (a.name.lower(), a.bundle_id.lower())]
+            return found[0] if found else f"No running app is called {name}."
+        front = self.backend.front_app()  # the app the user used last, other than the host
+        return front or "No app is in front. Name one with app."
+
+    def read(self, app: App, mode: Mode, find: str = "") -> Read:
+        """Raises Unresponsive. A search looks at the whole tree, not only what is on screen."""
+        snap = self.backend.read(app.pid)
+        out = outline(snap.root, self.refs, None if find else snap.frame, mode == "text", app.pid)
+        lines = out.lines
+        if find:
+            lines = [x for x in lines if find.casefold() in x.casefold()]
+        return Read(app, snap.title, lines if find else fold.runs(lines), out.omitted)
+
+    def view(self, app: App, mode: Mode, find: str = "") -> str:
+        """A read as the model sees it: wrapped, and only what changed since the last read of the
+        same window and mode. A search is never compared."""
+        try:
+            r = self.read(app, mode, find)
+        except Unresponsive:
+            return replies.unresponsive(app.name)
+        if find:
+            lines = r.lines or ["(nothing found)"]
+        else:
+            diff = compare(self.last.get((app.pid, mode)), r.lines)
+            self.last[(app.pid, mode)] = r.lines
+            if isinstance(diff, Unchanged):
+                return replies.UNCHANGED
+            lines = diff.lines
+        note = f"\n({r.omitted} elements outside the window were left out; find searches them.)"
+        return wrap(lines, app.name, r.title) + (note if r.omitted and not find else "")
+
+    def title(self, app: App) -> str:
+        return self.backend.title(app.pid)
+
+    def grant(self, app: App) -> None:
+        """The user allowed asks in this process. A new process of the same app is not allowed."""
+        self._granted.add((app.pid, app.started))
+
+    def is_granted(self, app: App) -> bool:
+        return (app.pid, app.started) in self._granted
+
+    def baseline(self, app: App) -> None:
+        """Remember the window as it is before an action, so the reply can show what changed."""
+        if (app.pid, "outline") not in self.last:
+            self.view(app, "outline")
+
+    def changes(self, app: App) -> str:
+        """After an action: wait for the app to settle, read again, give only the changed lines."""
+        self.backend.settle(app.pid, 2.0)
+        out = self.view(app, "outline")
+        return "No visible change." if out == replies.UNCHANGED else out
+
+    # the question and the host app
+
+    def ask_started(self) -> str:
+        """A question is on its way: bring the host app forward now, or late if a quiet app runs."""
+        token, host = secrets.token_hex(16), self.backend.host_app()
+        self._open.add(token)
+        if host is None:
+            return token
+        quiet = self.policy.quiet_when_running.lower()
+        if quiet and any(a.bundle_id.lower() == quiet for a in self.backend.apps()):
+            self._cancel[token] = self.timer.after(LATE, lambda: self._bring(token, host))
+        else:
+            self._bring(token, host)
+        return token
+
+    def ask_answered(self, token: str, target: App | None, accepted: bool) -> bool:
+        """The answer came: stop the timer, and send the user back to the app if we left it.
+        A question is answered once: False when it is not open (answered, or an earlier run's)."""
+        if token not in self._open:
+            return False
+        self._open.discard(token)
+        if cancel := self._cancel.pop(token, None):
+            cancel()
+        if token in self._brought:
+            self._brought.discard(token)
+            if accepted and target:
+                self.backend.activate(target.pid)
+        return True
+
+    def _bring(self, token: str, host: App) -> None:
+        self._cancel.pop(token, None)
+        self._brought.add(token)
+        self.backend.activate(host.pid)

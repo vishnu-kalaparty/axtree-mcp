@@ -1,0 +1,73 @@
+"""The command line: serve over stdio, or `doctor` to check the set-up."""
+
+import argparse
+import sys
+from collections.abc import Callable
+
+from screen_mcp.backends.base import Backend
+from screen_mcp.policy import Policy
+
+
+def _names(value: str) -> list[str]:
+    return [v.strip() for v in value.split(",") if v.strip()]
+
+
+def parse(argv: list[str]) -> tuple[str, Policy]:
+    p = argparse.ArgumentParser(prog="screen-mcp", description="Read and use desktop apps.")
+    p.add_argument("command", nargs="?", choices=["serve", "doctor"], default="serve")
+    p.add_argument("--read-only", action="store_true", help="register only read and capture")
+    p.add_argument("--confirm", choices=["risky", "all", "none"], default="risky")
+    p.add_argument("--apps", default="", help="only these apps, by name or bundle id")
+    p.add_argument("--private", action="append", default=[], help="more private apps")
+    p.add_argument("--allow-terminals", action="store_true")
+    p.add_argument("--no-capture", action="store_true")
+    p.add_argument("--quiet-when-running", default="", metavar="BUNDLE_ID")
+    a = p.parse_args(argv)
+    policy = Policy(
+        read_only=a.read_only,
+        confirm=a.confirm,
+        apps=frozenset(_names(a.apps)),
+        private=frozenset(n for v in a.private for n in _names(v)),
+        allow_terminals=a.allow_terminals,
+        no_capture=a.no_capture,
+        quiet_when_running=a.quiet_when_running,
+    )
+    return a.command, policy
+
+
+def load_backend() -> Backend | None:
+    """The backend for this system, or None. Each system's backend is imported only here."""
+    return None  # the macOS backend arrives in the next phase
+
+
+def doctor(backend: Backend | None, say: Callable[[str], None] = print) -> int:
+    if backend is None:
+        say(f"There is no backend for this system ({sys.platform}) yet.")
+        return 1
+    granted = backend.permission()
+    say(
+        "Accessibility permission: granted."
+        if granted
+        else "Accessibility permission: not granted."
+    )
+    host = backend.host_app()
+    say(
+        f"Accessibility belongs to the app that launched this server: {host.name}."
+        if host
+        else "Could not tell which app launched this server."
+    )
+    return 0 if granted else 1
+
+
+def main(argv: list[str] | None = None, backend: Backend | None = None) -> int:
+    command, policy = parse(sys.argv[1:] if argv is None else argv)
+    backend = backend or load_backend()
+    if command == "doctor":
+        return doctor(backend)
+    if backend is None:
+        print(f"screen-mcp has no backend for this system ({sys.platform}) yet.", file=sys.stderr)
+        return 1
+    from screen_mcp.server import build
+
+    build(backend, policy).run()
+    return 0

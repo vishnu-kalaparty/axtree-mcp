@@ -117,3 +117,8 @@ def _collect(kids: list[Element], budget: int = 3) -> str:
         elif budget and (inner := _collect(k.children, budget - 1)):
             parts.append(inner)
     return " ".join(parts)
+
+
+def label_of(el: Element) -> str:
+    """What the control says: its own name, or the text inside it."""
+    return el.name or _collect(el.children)
