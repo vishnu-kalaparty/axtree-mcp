@@ -1,6 +1,6 @@
 import pytest
 
-from screen_mcp.core.refs import Ref, RefError, RefTable
+from axtree_mcp.core.refs import Ref, RefError, RefTable
 
 
 def test_names_count_up_per_element():

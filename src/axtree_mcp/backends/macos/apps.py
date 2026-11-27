@@ -1,0 +1,116 @@
+# pyright: reportAttributeAccessIssue=false
+"""Running apps, the one in front, the one that launched this process, and bringing one forward."""
+
+import os
+import subprocess
+from pathlib import Path
+
+import AppKit
+import Quartz
+from AppKit import NSApplicationActivationPolicyRegular, NSRunningApplication, NSWorkspace
+from Foundation import NSURL
+
+from axtree_mcp.backends.base import App
+
+
+def _app(r: NSRunningApplication) -> App:
+    launched = r.launchDate()
+    return App(
+        int(r.processIdentifier()),
+        str(r.localizedName() or ""),
+        str(r.bundleIdentifier() or ""),
+        float(launched.timeIntervalSince1970()) if launched else 0.0,
+    )
+
+
+def running() -> list[App]:
+    """Regular apps: the ones with a window and a Dock icon."""
+    apps = NSWorkspace.sharedWorkspace().runningApplications()
+    return [_app(r) for r in apps if r.activationPolicy() == NSApplicationActivationPolicyRegular]
+
+
+def _parent(pid: int) -> int:
+    out = subprocess.run(
+        ["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True, check=False
+    ).stdout.strip()
+    return int(out) if out.isdigit() else 0
+
+
+def host() -> App | None:
+    """The app that launched this process: the first regular app among its parents. It holds the
+    Accessibility permission."""
+    by_pid = {a.pid: a for a in running()}
+    pid, hops = os.getpid(), 0
+    while pid > 1 and hops < 30:
+        if pid in by_pid:
+            return by_pid[pid]
+        pid, hops = _parent(pid), hops + 1
+    return None
+
+
+def _windows_front_to_back() -> list[int]:
+    """Owner pids of the on-screen windows, front first. Only the owner and the layer are used,
+    which need no Screen Recording permission."""
+    opts = Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements
+    info = Quartz.CGWindowListCopyWindowInfo(opts, Quartz.kCGNullWindowID) or []
+    return [int(w["kCGWindowOwnerPID"]) for w in info if w.get("kCGWindowLayer") == 0]
+
+
+def front() -> App | None:
+    """The app the user used last, other than the host: the frontmost regular app, or when the
+    host is in front, the owner of the next window behind it."""
+    me = host()
+    by_pid = {a.pid: a for a in running()}
+    top = NSWorkspace.sharedWorkspace().frontmostApplication()
+    if top is not None:
+        pid = int(top.processIdentifier())
+        if pid in by_pid and (me is None or pid != me.pid):
+            return by_pid[pid]
+    behind = (p for p in _windows_front_to_back() if p in by_pid and (me is None or p != me.pid))
+    pid = next(behind, None)
+    return by_pid[pid] if pid is not None else None
+
+
+APP_FOLDERS = (
+    "/Applications",
+    "/System/Applications",
+    "/System/Applications/Utilities",
+    "/Applications/Utilities",
+    str(Path.home() / "Applications"),
+)
+
+
+def open_target(target: str) -> str | None:
+    """Open an address or an app by name. None when it was sent, else the reason it was not."""
+    workspace = NSWorkspace.sharedWorkspace()
+    if "://" in target:
+        url = NSURL.URLWithString_(target)
+        return (
+            None if url is not None and workspace.openURL_(url) else "the system would not open it"
+        )
+    running_now = next((a for a in running() if a.name.lower() == target.lower()), None)
+    if running_now is not None:
+        activate(running_now.pid)
+        return None
+    path = next(
+        (Path(f) / f"{target}.app" for f in APP_FOLDERS if (Path(f) / f"{target}.app").exists()),
+        None,
+    )
+    if path is None:
+        return f"no app called {target} was found"
+    config = AppKit.NSWorkspaceOpenConfiguration.configuration()
+    workspace.openApplicationAtURL_configuration_completionHandler_(
+        NSURL.fileURLWithPath_(str(path)), config, None
+    )
+    return None
+
+
+def is_frontmost(pid: int) -> bool:
+    top = NSWorkspace.sharedWorkspace().frontmostApplication()
+    return top is not None and int(top.processIdentifier()) == pid
+
+
+def activate(pid: int) -> None:
+    app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+    if app is not None:
+        app.activateWithOptions_(AppKit.NSApplicationActivateAllWindows)

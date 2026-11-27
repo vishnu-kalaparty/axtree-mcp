@@ -1,4 +1,4 @@
-from screen_mcp.core.diff import Changes, Full, Unchanged, compare
+from axtree_mcp.core.diff import Changes, Full, Unchanged, compare
 
 READ = [
     "# Settings",

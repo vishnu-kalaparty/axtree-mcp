@@ -1,6 +1,6 @@
 import pytest
 
-from screen_mcp.core.safety import MONEY_REFUSAL, Ask, Refuse, Routine, normalize, rate
+from axtree_mcp.core.safety import MONEY_REFUSAL, Ask, Refuse, Routine, normalize, rate
 from support import read_csv
 
 KINDS = {"ask": Ask, "refuse": Refuse, "routine": Routine}

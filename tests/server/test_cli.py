@@ -1,9 +1,9 @@
 import pytest
 from conftest import world
 
-from screen_mcp.backends.fake import FakeScreen
-from screen_mcp.cli import doctor, parse
-from screen_mcp.policy import Policy
+from axtree_mcp.backends.fake import FakeScreen
+from axtree_mcp.cli import doctor, parse
+from axtree_mcp.policy import Policy
 
 
 def test_the_switches_become_a_policy():

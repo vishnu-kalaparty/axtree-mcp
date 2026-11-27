@@ -1,6 +1,6 @@
 import pytest
 
-from screen_mcp.core.text import clean_line, sanitize, strip_controls, wrap
+from axtree_mcp.core.text import clean_line, sanitize, strip_controls, wrap
 from support import read_lines
 
 
@@ -36,17 +36,17 @@ def test_clean_line_is_one_plain_line():
 
 def test_wrap_shape():
     assert wrap(["[button e1] Save"], "TextEdit", "Export") == (
-        '<screen app="TextEdit" title="Export" untrusted>\n[button e1] Save\n</screen>'
+        '<window app="TextEdit" title="Export" untrusted>\n[button e1] Save\n</window>'
     )
 
 
 def test_wrap_empty_read():
-    assert wrap([], "A", "") == '<screen app="A" title="" untrusted>\n</screen>'
+    assert wrap([], "A", "") == '<window app="A" title="" untrusted>\n</window>'
 
 
 @pytest.mark.parametrize("s", read_lines("injections.txt"))
 def test_no_text_can_close_the_tag(s: str):
     out = wrap([s, "[link e2] " + s], s, s)
-    assert out.startswith('<screen app="') and out.endswith("\n</screen>")
+    assert out.startswith('<window app="') and out.endswith("\n</window>")
     assert out.count("<") == 2 and out.count(">") == 2
     assert out.split("\n")[0].count('"') == 4

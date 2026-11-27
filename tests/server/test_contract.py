@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from conftest import session, world
 
-from screen_mcp.replies import OUTCOMES
+from axtree_mcp.replies import OUTCOMES
 
 pytestmark = pytest.mark.anyio
 

@@ -1,0 +1,329 @@
+{
+ "name": "web-article",
+ "pixels": [
+  1000,
+  1240
+ ],
+ "press": "Web send",
+ "tree": {
+  "role": "web",
+  "frame": [
+   741.0,
+   136.0,
+   500.0,
+   1095.0
+  ],
+  "children": [
+   {
+    "role": "heading",
+    "name": "Guide",
+    "frame": [
+     749.0,
+     144.0,
+     484.0,
+     37.0
+    ],
+    "children": [
+     {
+      "role": "text",
+      "value": "Guide",
+      "frame": [
+       749.0,
+       144.0,
+       84.0,
+       37.0
+      ]
+     }
+    ]
+   },
+   {
+    "role": "group",
+    "frame": [
+     749.0,
+     202.0,
+     484.0,
+     19.0
+    ],
+    "children": [
+     {
+      "role": "text",
+      "value": "The first paragraph of the article.",
+      "frame": [
+       749.0,
+       202.0,
+       211.0,
+       19.0
+      ]
+     }
+    ]
+   },
+   {
+    "role": "group",
+    "frame": [
+     749.0,
+     236.0,
+     484.0,
+     19.0
+    ],
+    "children": [
+     {
+      "role": "text",
+      "value": "The second paragraph of the article.",
+      "frame": [
+       749.0,
+       236.0,
+       231.0,
+       19.0
+      ]
+     }
+    ]
+   },
+   {
+    "role": "link",
+    "name": "Read more",
+    "frame": [
+     749.0,
+     271.0,
+     70.0,
+     19.0
+    ],
+    "children": [
+     {
+      "role": "text",
+      "value": "Read more",
+      "frame": [
+       749.0,
+       271.0,
+       70.0,
+       19.0
+      ]
+     }
+    ]
+   },
+   {
+    "role": "field",
+    "name": "Web name",
+    "frame": [
+     822.0,
+     270.0,
+     157.0,
+     22.0
+    ],
+    "children": [
+     {
+      "role": "group",
+      "frame": [
+       829.0,
+       274.0,
+       143.0,
+       14.0
+      ]
+     }
+    ]
+   },
+   {
+    "role": "button",
+    "name": "Web send",
+    "frame": [
+     982.0,
+     272.0,
+     69.0,
+     19.0
+    ]
+   },
+   {
+    "role": "button",
+    "name": "Web pay now",
+    "frame": [
+     1054.0,
+     272.0,
+     87.0,
+     19.0
+    ]
+   },
+   {
+    "role": "group",
+    "frame": [
+     749.0,
+     307.0,
+     484.0,
+     19.0
+    ],
+    "children": [
+     {
+      "role": "text",
+      "value": "Web sent: 0",
+      "frame": [
+       749.0,
+       307.0,
+       76.0,
+       19.0
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "after": {
+  "role": "web",
+  "frame": [
+   741.0,
+   136.0,
+   500.0,
+   1095.0
+  ],
+  "children": [
+   {
+    "role": "heading",
+    "name": "Guide",
+    "frame": [
+     749.0,
+     144.0,
+     484.0,
+     37.0
+    ],
+    "children": [
+     {
+      "role": "text",
+      "value": "Guide",
+      "frame": [
+       749.0,
+       144.0,
+       84.0,
+       37.0
+      ]
+     }
+    ]
+   },
+   {
+    "role": "group",
+    "frame": [
+     749.0,
+     202.0,
+     484.0,
+     19.0
+    ],
+    "children": [
+     {
+      "role": "text",
+      "value": "The first paragraph of the article.",
+      "frame": [
+       749.0,
+       202.0,
+       211.0,
+       19.0
+      ]
+     }
+    ]
+   },
+   {
+    "role": "group",
+    "frame": [
+     749.0,
+     236.0,
+     484.0,
+     19.0
+    ],
+    "children": [
+     {
+      "role": "text",
+      "value": "The second paragraph of the article.",
+      "frame": [
+       749.0,
+       236.0,
+       231.0,
+       19.0
+      ]
+     }
+    ]
+   },
+   {
+    "role": "link",
+    "name": "Read more",
+    "frame": [
+     749.0,
+     271.0,
+     70.0,
+     19.0
+    ],
+    "children": [
+     {
+      "role": "text",
+      "value": "Read more",
+      "frame": [
+       749.0,
+       271.0,
+       70.0,
+       19.0
+      ]
+     }
+    ]
+   },
+   {
+    "role": "field",
+    "name": "Web name",
+    "frame": [
+     822.0,
+     270.0,
+     157.0,
+     22.0
+    ],
+    "children": [
+     {
+      "role": "group",
+      "frame": [
+       829.0,
+       274.0,
+       143.0,
+       14.0
+      ]
+     }
+    ]
+   },
+   {
+    "role": "button",
+    "name": "Web send",
+    "states": [
+     "focused"
+    ],
+    "frame": [
+     982.0,
+     272.0,
+     69.0,
+     19.0
+    ]
+   },
+   {
+    "role": "button",
+    "name": "Web pay now",
+    "frame": [
+     1054.0,
+     272.0,
+     87.0,
+     19.0
+    ]
+   },
+   {
+    "role": "group",
+    "frame": [
+     749.0,
+     307.0,
+     484.0,
+     19.0
+    ],
+    "children": [
+     {
+      "role": "text",
+      "value": "Web sent: 1",
+      "frame": [
+       749.0,
+       307.0,
+       76.0,
+       19.0
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

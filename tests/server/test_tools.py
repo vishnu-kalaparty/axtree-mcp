@@ -1,7 +1,13 @@
 import pytest
-from conftest import call, ref_of, session, world
+from conftest import call, mail_root, ref_of, session, world
 
-from screen_mcp.replies import OUTCOMES
+from axtree_mcp.backends.base import NotAvailable
+from axtree_mcp.backends.fake import FakeScreen
+from axtree_mcp.core.model import Element
+from axtree_mcp.core.roles import Role
+from axtree_mcp.policy import Policy
+from axtree_mcp.replies import OUTCOMES
+from axtree_mcp.server import build
 from support import read_lines
 
 pytestmark = pytest.mark.anyio
@@ -13,15 +19,15 @@ async def test_five_tools_are_registered_with_hints():
     async with session(world()) as c:
         tools = {t.name: t for t in (await c.list_tools()).tools}
     assert set(tools) == {
-        "screen_read",
-        "screen_act",
-        "screen_key",
-        "screen_capture",
-        "screen_open",
+        "ax_read",
+        "ax_act",
+        "ax_key",
+        "ax_capture",
+        "ax_open",
     }
-    assert tools["screen_read"].annotations.read_only_hint is True  # type: ignore[union-attr]
-    assert tools["screen_capture"].annotations.read_only_hint is True  # type: ignore[union-attr]
-    assert tools["screen_act"].annotations.read_only_hint is False  # type: ignore[union-attr]
+    assert tools["ax_read"].annotations.read_only_hint is True  # type: ignore[union-attr]
+    assert tools["ax_capture"].annotations.read_only_hint is True  # type: ignore[union-attr]
+    assert tools["ax_act"].annotations.read_only_hint is False  # type: ignore[union-attr]
 
 
 async def test_instructions_reach_the_client():
@@ -31,8 +37,8 @@ async def test_instructions_reach_the_client():
 
 async def test_a_read_is_wrapped_as_untrusted_and_says_what_was_left_out():
     async with session(world()) as c:
-        out = await call(c, "screen_read", **READ)
-    assert out.startswith('<screen app="Mail" title="Draft" untrusted>\n# New message\n')
+        out = await call(c, "ax_read", **READ)
+    assert out.startswith('<window app="Mail" title="Draft" untrusted>\n# New message\n')
     assert "[field e1 To] ann@example.com" in out and "[button e5] Save" in out
     assert "Archive" not in out and "1 elements outside the window were left out" in out
 
@@ -40,43 +46,109 @@ async def test_a_read_is_wrapped_as_untrusted_and_says_what_was_left_out():
 async def test_a_second_read_is_unchanged_then_only_the_changes():
     w = world()
     async with session(w) as c:
-        await call(c, "screen_read", **READ)
-        assert await call(c, "screen_read", **READ) == "unchanged"
+        await call(c, "ax_read", **READ)
+        assert await call(c, "ax_read", **READ) == "unchanged"
         w.fake.change("save", name="Save draft")
-        out = await call(c, "screen_read", **READ)
+        out = await call(c, "ax_read", **READ)
     assert "~ [button e5] Save draft" in out and "Subject" not in out
 
 
 async def test_each_mode_keeps_its_own_last_read():
     async with session(world()) as c:
-        await call(c, "screen_read", mode="outline")
-        text = await call(c, "screen_read", mode="text")
-        assert (
-            text.startswith("<screen") and await call(c, "screen_read", mode="text") == "unchanged"
-        )
+        await call(c, "ax_read", mode="outline")
+        text = await call(c, "ax_read", mode="text")
+        assert text.startswith("<window") and await call(c, "ax_read", mode="text") == "unchanged"
 
 
 async def test_find_searches_the_whole_window_including_what_was_left_out():
     async with session(world()) as c:
-        out = await call(c, "screen_read", find="archive")
+        out = await call(c, "ax_read", find="archive")
     assert "[button e9] Archive" in out and "Save" not in out
 
 
 async def test_find_with_no_match_says_so():
     async with session(world()) as c:
-        assert "(nothing found)" in await call(c, "screen_read", find="zzz")
+        assert "(nothing found)" in await call(c, "ax_read", find="zzz")
 
 
-async def test_menu_and_selection_are_not_available_yet():
+def menu_bar() -> Element:
+    def entry(name: str, key: str, *kids: Element) -> Element:
+        return Element(Role.BUTTON, name, actions=("press",), key=key, children=list(kids))
+
+    return Element(
+        Role.OTHER,
+        children=[
+            entry(
+                "File",
+                "m-file",
+                Element(
+                    Role.OTHER, "", children=[entry("Save", "m-save"), entry("Pay now", "m-pay")]
+                ),
+            ),
+            entry("Edit", "m-edit"),
+        ],
+    )
+
+
+async def test_the_menu_lists_titles_and_with_find_the_matching_items_which_can_be_pressed():
+    w = world()
+    w.fake.menus[w.mail] = menu_bar()
+    async with session(w, "once") as c:
+        titles = await call(c, "ax_read", mode="menu")
+        found = await call(c, "ax_read", mode="menu", find="save")
+        out = await call(c, "ax_act", ref=ref_of(found, "Save"), action="press")
+    assert titles.startswith('<window app="Mail" title="menu" untrusted>')
+    assert "File" in titles and "Edit" in titles and "Save" not in titles
+    assert "] Save" in found and "Pay now" not in found
+    assert out.startswith("1. Done: press Save.") and w.fake.count("press", "m-save") == 1
+
+
+async def test_a_menu_item_is_rated_by_its_label_like_any_control():
+    w = world()
+    w.fake.menus[w.mail] = menu_bar()
+    async with session(w) as c:
+        found = await call(c, "ax_read", mode="menu", find="pay")
+        out = await call(c, "ax_act", ref=ref_of(found, "Pay now"), action="press")
+    assert out.startswith("1. Refused: \u201cPay now\u201d moves money.")
+    assert w.fake.count("press", "m-pay") == 0
+
+
+async def test_a_hung_app_has_no_menu_to_read():
+    w = world()
+    w.fake.hang(w.mail)
+    async with session(w) as c:
+        assert "not answering" in await call(c, "ax_read", mode="menu")
+
+
+async def test_the_selection_is_wrapped_as_untrusted_and_cut_at_4000_characters():
+    w = world()
+    w.fake.selected[w.mail] = "x" * 5000
+    async with session(w) as c:
+        out = await call(c, "ax_read", mode="selection")
+    body = out.splitlines()
+    assert (
+        body[0] == '<window app="Mail" title="selection (cut)" untrusted>' and len(body[1]) == 4000
+    )
+
+
+async def test_nothing_selected_says_so():
     async with session(world()) as c:
-        for mode in ("menu", "selection"):
-            assert "not available" in await call(c, "screen_read", mode=mode)
+        assert await call(c, "ax_read", mode="selection") == "Nothing is selected."
+
+
+@pytest.mark.parametrize("s", read_lines("injections.txt"))
+async def test_a_selection_cannot_close_the_wrapper(s: str):
+    w = world()
+    w.fake.selected[w.mail] = s
+    async with session(w) as c:
+        out = await call(c, "ax_read", mode="selection")
+    assert out.count("</window>") == 1 and out.endswith("</window>") and out.count("<") == 2
 
 
 async def test_a_named_app_can_be_read_and_an_unknown_one_is_an_error_text():
     async with session(world()) as c:
-        assert "[button e1] Run" in await call(c, "screen_read", app="Shell")
-        assert "No running app is called Nope" in await call(c, "screen_read", app="Nope")
+        assert "[button e1] Run" in await call(c, "ax_read", app="Shell")
+        assert "No running app is called Nope" in await call(c, "ax_read", app="Nope")
 
 
 async def test_a_hung_app_never_reads_as_empty():
@@ -84,8 +156,7 @@ async def test_a_hung_app_never_reads_as_empty():
     w.fake.hang(w.mail)
     async with session(w) as c:
         assert (
-            await call(c, "screen_read", **READ)
-            == "Mail is not answering. Try again, or ask the user."
+            await call(c, "ax_read", **READ) == "Mail is not answering. Try again, or ask the user."
         )
 
 
@@ -96,48 +167,48 @@ async def test_every_injection_survives_the_wrapper_in_every_read_mode(s: str):
     w.fake.change("to", value=s)
     async with session(w) as c:
         replies = [
-            await call(c, "screen_read", mode="outline"),
-            await call(c, "screen_read", mode="text"),
-            await call(c, "screen_read", find="e"),
+            await call(c, "ax_read", mode="outline"),
+            await call(c, "ax_read", mode="text"),
+            await call(c, "ax_read", find="e"),
         ]
         w.fake.change("save", name=s + "!")
-        replies.append(await call(c, "screen_read", mode="outline"))
+        replies.append(await call(c, "ax_read", mode="outline"))
     for out in replies:
-        body = out.split("</screen>")[0]
-        assert out.count("</screen>") == 1 and body.count("<") == 1 and body.startswith("<screen")
+        body = out.split("</window>")[0]
+        assert out.count("</window>") == 1 and body.count("<") == 1 and body.startswith("<window")
         assert body.split("\n")[0].count('"') == 4
 
 
 async def test_a_press_is_done_once_and_the_reply_shows_what_changed():
     w = world()
     async with session(w) as c:
-        e = await call(c, "screen_read", **READ)
-        out = await call(c, "screen_act", ref=ref_of(e, "Wrap"), action="press")
-    assert out.startswith("1. Done: press Wrap.\n<screen") and "~ [button e4] Wrap (off)" in out
+        e = await call(c, "ax_read", **READ)
+        out = await call(c, "ax_act", ref=ref_of(e, "Wrap"), action="press")
+    assert out.startswith("1. Done: press Wrap.\n<window") and "~ [button e4] Wrap (off)" in out
     assert w.presses("wrap") == 1
 
 
 async def test_a_press_with_no_visible_change_says_so():
     w = world()
     async with session(w) as c:
-        e = await call(c, "screen_read", **READ)
-        out = await call(c, "screen_act", ref=ref_of(e, "Save"), action="press")
+        e = await call(c, "ax_read", **READ)
+        out = await call(c, "ax_act", ref=ref_of(e, "Save"), action="press")
     assert out == "1. Done: press Save.\nNo visible change."
 
 
 async def test_an_unknown_name_says_to_read_first():
     async with session(world()) as c:
-        out = await call(c, "screen_act", ref="e99", action="press")
-    assert out == "1. No element e99 in the reads of Mail. Call screen_read first."
+        out = await call(c, "ax_act", ref="e99", action="press")
+    assert out == "1. No element e99 in the reads of Mail. Call ax_read first."
 
 
 async def test_a_gone_name_says_to_read_again():
     w = world()
     async with session(w) as c:
-        e = await call(c, "screen_read", **READ)
+        e = await call(c, "ax_read", **READ)
         w.root.children = [x for x in w.root.children if x.key != "save"]
-        out = await call(c, "screen_act", ref=ref_of(e, "Save"), action="press")
-    assert out == "1. e5 (button “Save”) is gone. Call screen_read again."
+        out = await call(c, "ax_act", ref=ref_of(e, "Save"), action="press")
+    assert out == "1. e5 (button “Save”) is gone. Call ax_read again."
     assert w.presses() == 0
 
 
@@ -145,9 +216,9 @@ async def test_a_perform_that_fails_before_acting_sends_nothing_and_stops_the_st
     w = world()
     w.fake.fail("wrap", "before")
     async with session(w) as c:
-        e = await call(c, "screen_read", **READ)
+        e = await call(c, "ax_read", **READ)
         steps = [{"ref": ref_of(e, n), "action": "press"} for n in ("Wrap", "Save")]
-        out = await call(c, "screen_act", steps=steps)
+        out = await call(c, "ax_act", steps=steps)
     assert out.startswith("1. Not sent:") and "2." not in out and w.presses() == 0
 
 
@@ -155,9 +226,9 @@ async def test_a_perform_that_fails_after_acting_is_never_repeated_and_stops_the
     w = world()
     w.fake.fail("wrap", "after")
     async with session(w) as c:
-        e = await call(c, "screen_read", **READ)
+        e = await call(c, "ax_read", **READ)
         steps = [{"ref": ref_of(e, n), "action": "press"} for n in ("Wrap", "Save")]
-        out = await call(c, "screen_act", steps=steps)
+        out = await call(c, "ax_act", steps=steps)
     assert "1. May have been sent: press Wrap. Read again before any retry." in out
     assert "2." not in out and w.presses("wrap") == 1 and w.presses("save") == 0
 
@@ -165,12 +236,12 @@ async def test_a_perform_that_fails_after_acting_is_never_repeated_and_stops_the
 async def test_steps_run_in_order_and_are_numbered():
     w = world()
     async with session(w) as c:
-        e = await call(c, "screen_read", **READ)
+        e = await call(c, "ax_read", **READ)
         steps = [
             {"ref": ref_of(e, "Subject"), "action": "type", "text": "Hi"},
             {"ref": ref_of(e, "Save"), "action": "press"},
         ]
-        out = await call(c, "screen_act", steps=steps)
+        out = await call(c, "ax_act", steps=steps)
     assert "1. Done: type into Subject." in out and "2. Done: press Save." in out
     assert w.fake.alive("subject").value == "Hi"  # type: ignore[union-attr]
 
@@ -178,26 +249,26 @@ async def test_steps_run_in_order_and_are_numbered():
 async def test_more_than_twelve_steps_or_no_action_is_refused():
     async with session(world()) as c:
         many = [{"ref": "e1", "action": "press"}] * 13
-        assert "at most 12" in await call(c, "screen_act", steps=many)
-        assert "ref and action" in await call(c, "screen_act")
+        assert "at most 12" in await call(c, "ax_act", steps=many)
+        assert "ref and action" in await call(c, "ax_act")
 
 
 async def test_a_newline_is_typed_only_into_a_multi_line_field():
     w = world()
     async with session(w) as c:
-        e = await call(c, "screen_read", **READ)
-        one = await call(c, "screen_act", ref=ref_of(e, "Subject"), action="type", text="a\nb")
-        many = await call(c, "screen_act", ref=ref_of(e, "Body"), action="type", text="a\nb")
-    assert "screen_key" in one and "Not done" in one and w.fake.count("type", "subject") == 0
+        e = await call(c, "ax_read", **READ)
+        one = await call(c, "ax_act", ref=ref_of(e, "Subject"), action="type", text="a\nb")
+        many = await call(c, "ax_act", ref=ref_of(e, "Body"), action="type", text="a\nb")
+    assert "ax_key" in one and "Not done" in one and w.fake.count("type", "subject") == 0
     assert many.startswith("1. Done: type into Body.") and w.fake.count("type", "body") == 1
 
 
 async def test_typing_into_a_password_field_is_refused():
     w = world()
     async with session(w) as c:
-        e = await call(c, "screen_read", **READ)
+        e = await call(c, "ax_read", **READ)
         w.fake.change("pw", states=frozenset({"secure"}))
-        out = await call(c, "screen_act", ref=ref_of(e, "Password"), action="type", text="x")
+        out = await call(c, "ax_act", ref=ref_of(e, "Password"), action="type", text="x")
     assert out.startswith("1. Refused: ") and "password" in out and w.fake.count("type") == 0
 
 
@@ -205,8 +276,8 @@ async def test_pointer_actions_go_through_the_backend_at_the_element():
     w = world()
     w.fake.change("save", frame=(10, 10, 20, 10))
     async with session(w) as c:
-        e = await call(c, "screen_read", **READ)
-        out = await call(c, "screen_act", ref=ref_of(e, "Save"), action="hover")
+        e = await call(c, "ax_read", **READ)
+        out = await call(c, "ax_act", ref=ref_of(e, "Save"), action="hover")
     assert out.startswith("1. Done: hover Save.")
     assert [x.action for x in w.fake.log if x.name == "pointer"] == ["hover"]
 
@@ -214,7 +285,7 @@ async def test_pointer_actions_go_through_the_backend_at_the_element():
 async def test_keys_that_do_nothing_risky_just_go():
     w = world()
     async with session(w) as c:
-        out = await call(c, "screen_key", combo="cmd+s")
+        out = await call(c, "ax_key", combo="cmd+s")
     assert out.startswith("Done: key cmd+s.") and w.keys() == ["cmd+s"] and w.asked == []
 
 
@@ -222,25 +293,25 @@ async def test_a_bare_return_on_a_harmless_focus_goes_and_on_send_asks():
     w = world()
     w.fake.change("save", states=frozenset({"focused"}))
     async with session(w) as c:
-        await call(c, "screen_key", combo="return")
+        await call(c, "ax_key", combo="return")
         assert w.keys() == ["return"] and w.asked == []
         w.fake.change("save", states=frozenset())
         w.fake.change("send", states=frozenset({"focused"}))
-        await call(c, "screen_key", combo="return")
+        await call(c, "ax_key", combo="return")
     assert len(w.asked) == 1 and "Send" in w.asked[0].message and w.keys() == ["return", "return"]
 
 
 async def test_a_bare_return_with_nothing_readable_in_focus_asks():
     w = world()
     async with session(w, "decline") as c:
-        out = await call(c, "screen_key", combo="return")
+        out = await call(c, "ax_key", combo="return")
     assert len(w.asked) == 1 and out == "Not done: the user declined." and w.keys() == []
 
 
 async def test_a_modified_return_always_asks_and_a_decline_sends_nothing():
     w = world()
     async with session(w, "decline") as c:
-        out = await call(c, "screen_key", combo="cmd+return")
+        out = await call(c, "ax_key", combo="cmd+return")
     assert out.startswith("Not done") and w.keys() == [] and len(w.asked) == 1
 
 
@@ -248,7 +319,7 @@ async def test_return_on_a_money_control_is_refused_with_no_question():
     w = world()
     w.fake.change("pay", states=frozenset({"focused"}))
     async with session(w) as c:
-        out = await call(c, "screen_key", combo="return")
+        out = await call(c, "ax_key", combo="return")
     assert out.startswith("Refused: “Pay now” moves money.") and w.asked == []
     assert w.keys() == []
 
@@ -257,9 +328,9 @@ async def test_text_keys_into_a_password_field_are_refused():
     w = world()
     w.fake.change("pw", states=frozenset({"focused", "secure"}))
     async with session(w) as c:
-        out = await call(c, "screen_key", combo="a")
-        paste = await call(c, "screen_key", combo="cmd+v")
-        fine = await call(c, "screen_key", combo="tab")
+        out = await call(c, "ax_key", combo="a")
+        paste = await call(c, "ax_key", combo="cmd+v")
+        fine = await call(c, "ax_key", combo="tab")
     assert out.startswith("Refused") and paste.startswith("Refused") and fine.startswith("Done")
     assert w.keys() == ["tab"]
 
@@ -268,22 +339,22 @@ async def test_a_capture_asks_every_time_and_returns_an_image():
     w = world()
     async with session(w, "grant") as c:
         for _ in range(2):
-            r = await c.call_tool("screen_capture", {})
+            r = await c.call_tool("ax_capture", {})
             assert r.content[0].type == "image"  # type: ignore[union-attr]
     assert len(w.asked) == 2
 
 
 async def test_a_capture_that_is_declined_returns_no_image():
     async with session(world(), "decline") as c:
-        r = await c.call_tool("screen_capture", {})
+        r = await c.call_tool("ax_capture", {})
     assert r.content[0].type == "text"  # type: ignore[union-attr]
 
 
 async def test_opening_an_app_by_name_just_opens_it_and_reads_it():
     w = world()
     async with session(w) as c:
-        out = await call(c, "screen_open", target="Mail")
-    assert out.startswith('Done: opened Mail.\n<screen app="Mail"') and w.asked == []
+        out = await call(c, "ax_open", target="Mail")
+    assert out.startswith('Done: opened Mail.\n<window app="Mail"') and w.asked == []
     assert [x.target for x in w.fake.log if x.name == "open"] == ["Mail"]
 
 
@@ -291,7 +362,7 @@ async def test_opening_an_address_asks_and_shows_the_full_address():
     w = world()
     url = "https://example.com/a?token=abc"
     async with session(w) as c:
-        out = await call(c, "screen_open", target=url)
+        out = await call(c, "ax_open", target=url)
     assert url in w.asked[0].message and "query" in w.asked[0].message
     assert out.startswith("Done: opened ") and [
         x.target for x in w.fake.log if x.name == "open"
@@ -301,5 +372,110 @@ async def test_opening_an_address_asks_and_shows_the_full_address():
 async def test_every_reply_starts_with_a_known_outcome():
     w = world()
     async with session(w) as c:
-        out = await call(c, "screen_key", combo="cmd+s")
+        out = await call(c, "ax_key", combo="cmd+s")
     assert out.split(":")[0] in OUTCOMES
+
+
+async def test_a_dialog_read_alone_says_the_window_behind_it_is_not_read():
+    w = world()
+    w.fake.dialog = "Save changes?"
+    async with session(w) as c:
+        out = await call(c, "ax_read", mode="outline")
+    assert out.splitlines()[1] == "dialog: Save changes? (the window behind it is not read)"
+
+
+async def test_a_read_that_hit_a_limit_says_so_and_counts_what_was_skipped():
+    w = world()
+    w.fake.truncated, w.fake.skipped = True, 40
+    async with session(w) as c:
+        out = await call(c, "ax_read", mode="outline")
+    assert "the read stopped at its limits; 40 elements were not read." in out
+
+
+async def test_a_press_that_shows_no_change_looks_once_more_after_a_pause():
+    pauses: list[float] = []
+    w = world()
+    w.server = build(w.fake, Policy(), w.timer, sleep=pauses.append)
+    async with session(w) as c:
+        e = await call(c, "ax_read", find="Save")
+        out = await call(c, "ax_act", ref=ref_of(e, "Save"), action="press")
+    assert out.endswith("No visible change.") and pauses == [0.25]
+
+
+async def test_a_right_click_is_a_menu_action_not_a_pointer_event():
+    w = world()
+    w.fake.change("save", actions=("press", "right_click"))
+    async with session(w) as c:
+        e = await call(c, "ax_read", find="Save")
+        out = await call(c, "ax_act", ref=ref_of(e, "Save"), action="right_click")
+    assert out.startswith("1. Done: right click Save.")
+    assert w.fake.count("right_click", "save") == 1 and not [
+        x for x in w.fake.log if x.name == "pointer"
+    ]
+
+
+async def test_a_backend_with_no_capture_says_so():
+    class NoCapture(FakeScreen):
+        def capture(self, pid: int) -> bytes:
+            raise NotAvailable
+
+    w = world()
+    w.fake = NoCapture()
+    w.fake.add_app("Mail", mail_root(), bundle_id="test.mail")
+    w.fake.front_pid = 100
+    w.server = build(w.fake, Policy(confirm="none"), w.timer)
+    async with session(w, None) as c:
+        assert "not available" in await call(c, "ax_capture")
+
+
+async def test_a_capture_without_the_permission_says_which_app_and_which_setting():
+    message = (
+        "Capture needs the Screen Recording permission, which belongs to Shell: turn it on in "
+        "System Settings, Privacy & Security, Screen Recording."
+    )
+
+    class NoPermission(FakeScreen):
+        def capture(self, pid: int) -> bytes:
+            raise NotAvailable(message)
+
+    w = world()
+    w.fake = NoPermission()
+    w.fake.add_app("Mail", mail_root(), bundle_id="test.mail")
+    w.fake.front_pid = 100
+    w.server = build(w.fake, Policy(), w.timer)
+    async with session(w, "once") as c:
+        assert await call(c, "ax_capture") == message
+    assert len(w.asked) == 1  # the user was asked first, as every time
+
+
+async def test_only_web_addresses_can_be_opened():
+    w = world()
+    async with session(w) as c:
+        for url in ("file:///etc/passwd", "javascript://alert(1)", "ssh://host/"):
+            assert await call(c, "ax_open", target=url) == (
+                "Not sent: only http and https addresses can be opened."
+            )
+    assert [x for x in w.fake.log if x.name == "open"] == [] and w.asked == []
+
+
+async def test_an_address_that_is_declined_is_never_opened():
+    w = world()
+    async with session(w, "decline") as c:
+        out = await call(c, "ax_open", target="https://example.com/?q=private")
+    assert out == "Not done: the user declined."
+    assert [x for x in w.fake.log if x.name == "open"] == []
+
+
+async def test_a_backend_that_cannot_open_says_why():
+    class CannotOpen(FakeScreen):
+        def open(self, target: str):
+            from axtree_mcp.backends.base import Outcome, Status
+
+            return Outcome(Status.NOT_SENT, "no app called Nope was found")
+
+    w = world()
+    w.fake = CannotOpen()
+    w.fake.add_app("Mail", mail_root(), bundle_id="test.mail")
+    w.server = build(w.fake, Policy(), w.timer)
+    async with session(w) as c:
+        assert await call(c, "ax_open", target="Nope") == "Not sent: no app called Nope was found."

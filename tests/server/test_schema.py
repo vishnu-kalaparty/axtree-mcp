@@ -49,5 +49,5 @@ async def test_the_instructions_are_at_most_70_words():
 
 async def test_steps_are_capped_in_the_schema():
     async with session(world()) as c:
-        act = next(t for t in (await c.list_tools()).tools if t.name == "screen_act")
+        act = next(t for t in (await c.list_tools()).tools if t.name == "ax_act")
     assert act.input_schema["properties"]["steps"]["anyOf"][0]["maxItems"] == 12

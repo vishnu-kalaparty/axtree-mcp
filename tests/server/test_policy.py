@@ -1,10 +1,10 @@
 import pytest
 from conftest import call, ref_of, session, world
 
-from screen_mcp.backends.base import App
-from screen_mcp.core.model import Element
-from screen_mcp.core.roles import Role
-from screen_mcp.policy import PRIVATE_APPS, TERMINAL_APPS, Policy
+from axtree_mcp.backends.base import App
+from axtree_mcp.core.model import Element
+from axtree_mcp.core.roles import Role
+from axtree_mcp.policy import PRIVATE_APPS, TERMINAL_APPS, Policy
 
 pytestmark = pytest.mark.anyio
 
@@ -15,19 +15,19 @@ async def names(w) -> set[str]:
 
 
 async def test_read_only_registers_two_tools():
-    assert await names(world(Policy(read_only=True))) == {"screen_read", "screen_capture"}
+    assert await names(world(Policy(read_only=True))) == {"ax_read", "ax_capture"}
 
 
 async def test_no_capture_removes_the_capture_tool():
     got = await names(world(Policy(no_capture=True)))
-    assert "screen_capture" not in got and len(got) == 4
-    assert await names(world(Policy(read_only=True, no_capture=True))) == {"screen_read"}
+    assert "ax_capture" not in got and len(got) == 4
+    assert await names(world(Policy(read_only=True, no_capture=True))) == {"ax_read"}
 
 
 async def test_a_private_app_gives_its_name_and_nothing_else():
     w = world(Policy(private=frozenset({"test.mail"})))
     async with session(w) as c:
-        out = await call(c, "screen_read", mode="outline")
+        out = await call(c, "ax_read", mode="outline")
     assert out == "Mail is a private app: its contents are not read."
 
 
@@ -35,38 +35,35 @@ async def test_a_default_private_app_is_private_without_a_switch():
     w = world()
     w.fake.add_app("Vault", Element(Role.WINDOW), bundle_id="com.1password.1password")
     async with session(w) as c:
-        assert "private app" in await call(c, "screen_read", app="Vault")
-        assert "private app" in await call(c, "screen_capture", app="Vault")
+        assert "private app" in await call(c, "ax_read", app="Vault")
+        assert "private app" in await call(c, "ax_capture", app="Vault")
     assert w.asked == []
 
 
 async def test_a_private_app_can_be_named_by_its_name_too():
     w = world(Policy(private=frozenset({"Shell"})))
     async with session(w) as c:
-        assert "private app" in await call(c, "screen_read", app="Shell")
+        assert "private app" in await call(c, "ax_read", app="Shell")
 
 
 async def test_only_the_allowed_apps_can_be_read():
     w = world(Policy(apps=frozenset({"mail"})))
     async with session(w) as c:
-        assert (await call(c, "screen_read", mode="outline")).startswith("<screen")
-        assert (
-            await call(c, "screen_read", app="Shell")
-            == "Refused: Shell is not in the allowed apps."
-        )
+        assert (await call(c, "ax_read", mode="outline")).startswith("<window")
+        assert await call(c, "ax_read", app="Shell") == "Refused: Shell is not in the allowed apps."
 
 
 async def test_a_terminal_can_be_read_but_not_acted_in_unless_the_switch_is_on():
     term = sorted(TERMINAL_APPS)[0]
     w = world(shell=term)
     async with session(w) as c:
-        e = await call(c, "screen_read", app="Shell")
-        out = await call(c, "screen_act", ref=ref_of(e, "Run"), action="press")
+        e = await call(c, "ax_read", app="Shell")
+        out = await call(c, "ax_act", ref=ref_of(e, "Run"), action="press")
     assert out.startswith("1. Refused: Shell is a terminal") and w.presses() == 0
     w2 = world(Policy(allow_terminals=True), shell=term)
     async with session(w2) as c:
-        e = await call(c, "screen_read", app="Shell")
-        out = await call(c, "screen_act", ref=ref_of(e, "Run"), action="press")
+        e = await call(c, "ax_read", app="Shell")
+        out = await call(c, "ax_act", ref=ref_of(e, "Run"), action="press")
     assert out.startswith("1. Done: press Run.") and w2.presses("run") == 1
 
 

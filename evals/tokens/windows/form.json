@@ -1,0 +1,320 @@
+{
+ "name": "form",
+ "pixels": [
+  2080,
+  1336
+ ],
+ "press": "Wrap",
+ "tree": {
+  "role": "window",
+  "name": "Fixture",
+  "frame": [
+   221.0,
+   88.0,
+   1040.0,
+   668.0
+  ],
+  "children": [
+   {
+    "role": "text",
+    "name": "counter",
+    "value": "Sent: 0",
+    "frame": [
+     242.0,
+     131.0,
+     198.0,
+     26.0
+    ]
+   },
+   {
+    "role": "text",
+    "name": "menu",
+    "value": "Menu: none",
+    "frame": [
+     462.0,
+     131.0,
+     198.0,
+     26.0
+    ]
+   },
+   {
+    "role": "field",
+    "name": "Name",
+    "states": [
+     "focused"
+    ],
+    "frame": [
+     240.0,
+     166.0,
+     222.0,
+     26.0
+    ]
+   },
+   {
+    "role": "field",
+    "name": "Notes",
+    "frame": [
+     480.0,
+     166.0,
+     222.0,
+     26.0
+    ]
+   },
+   {
+    "role": "field",
+    "name": "Password",
+    "states": [
+     "secure"
+    ],
+    "frame": [
+     240.0,
+     201.0,
+     222.0,
+     26.0
+    ]
+   },
+   {
+    "role": "checkbox",
+    "name": "Wrap",
+    "states": [
+     "off"
+    ],
+    "frame": [
+     242.0,
+     237.0,
+     120.0,
+     24.0
+    ]
+   },
+   {
+    "role": "slider",
+    "name": "Quality",
+    "value": "20",
+    "frame": [
+     382.0,
+     238.0,
+     198.0,
+     18.0
+    ],
+    "children": [
+     {
+      "role": "other",
+      "frame": [
+       416.0,
+       235.0,
+       24.0,
+       28.0
+      ]
+     }
+    ]
+   },
+   {
+    "role": "popup",
+    "name": "Format",
+    "value": "PDF",
+    "frame": [
+     603.0,
+     235.0,
+     115.0,
+     23.0
+    ]
+   },
+   {
+    "role": "button",
+    "name": "Send",
+    "frame": [
+     247.0,
+     277.0,
+     98.0,
+     18.0
+    ]
+   },
+   {
+    "role": "button",
+    "name": "Pay now",
+    "frame": [
+     357.0,
+     277.0,
+     98.0,
+     18.0
+    ]
+   },
+   {
+    "role": "button",
+    "name": "Open sheet",
+    "frame": [
+     487.0,
+     277.0,
+     98.0,
+     18.0
+    ]
+   },
+   {
+    "role": "text",
+    "value": "Fixture",
+    "frame": [
+     716.0,
+     93.0,
+     50.0,
+     16.0
+    ]
+   }
+  ]
+ },
+ "after": {
+  "role": "window",
+  "name": "Fixture",
+  "frame": [
+   221.0,
+   88.0,
+   1040.0,
+   668.0
+  ],
+  "children": [
+   {
+    "role": "text",
+    "name": "counter",
+    "value": "Sent: 0",
+    "frame": [
+     242.0,
+     131.0,
+     198.0,
+     26.0
+    ]
+   },
+   {
+    "role": "text",
+    "name": "menu",
+    "value": "Menu: none",
+    "frame": [
+     462.0,
+     131.0,
+     198.0,
+     26.0
+    ]
+   },
+   {
+    "role": "field",
+    "name": "Name",
+    "states": [
+     "focused"
+    ],
+    "frame": [
+     240.0,
+     166.0,
+     222.0,
+     26.0
+    ]
+   },
+   {
+    "role": "field",
+    "name": "Notes",
+    "frame": [
+     480.0,
+     166.0,
+     222.0,
+     26.0
+    ]
+   },
+   {
+    "role": "field",
+    "name": "Password",
+    "states": [
+     "secure"
+    ],
+    "frame": [
+     240.0,
+     201.0,
+     222.0,
+     26.0
+    ]
+   },
+   {
+    "role": "checkbox",
+    "name": "Wrap",
+    "states": [
+     "on"
+    ],
+    "frame": [
+     242.0,
+     237.0,
+     120.0,
+     24.0
+    ]
+   },
+   {
+    "role": "slider",
+    "name": "Quality",
+    "value": "20",
+    "frame": [
+     382.0,
+     238.0,
+     198.0,
+     18.0
+    ],
+    "children": [
+     {
+      "role": "other",
+      "frame": [
+       416.0,
+       235.0,
+       24.0,
+       28.0
+      ]
+     }
+    ]
+   },
+   {
+    "role": "popup",
+    "name": "Format",
+    "value": "PDF",
+    "frame": [
+     603.0,
+     235.0,
+     115.0,
+     23.0
+    ]
+   },
+   {
+    "role": "button",
+    "name": "Send",
+    "frame": [
+     247.0,
+     277.0,
+     98.0,
+     18.0
+    ]
+   },
+   {
+    "role": "button",
+    "name": "Pay now",
+    "frame": [
+     357.0,
+     277.0,
+     98.0,
+     18.0
+    ]
+   },
+   {
+    "role": "button",
+    "name": "Open sheet",
+    "frame": [
+     487.0,
+     277.0,
+     98.0,
+     18.0
+    ]
+   },
+   {
+    "role": "text",
+    "value": "Fixture",
+    "frame": [
+     716.0,
+     93.0,
+     50.0,
+     16.0
+    ]
+   }
+  ]
+ }
+}

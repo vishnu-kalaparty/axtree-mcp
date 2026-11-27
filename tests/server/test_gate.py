@@ -3,7 +3,7 @@ from conftest import call, ref_of, session, world
 from mcp.shared.exceptions import MCPError
 from mcp.types import ElicitResult, InputRequiredResult, InputResponses
 
-from screen_mcp.policy import Policy
+from axtree_mcp.policy import Policy
 
 pytestmark = pytest.mark.anyio
 
@@ -14,8 +14,8 @@ NO_CHANNEL = (
 
 
 async def press(c, label: str, **more) -> str:
-    e = await call(c, "screen_read", find=label)  # a search is never "unchanged"
-    return await call(c, "screen_act", ref=ref_of(e, label), action="press", **more)
+    e = await call(c, "ax_read", find=label)  # a search is never "unchanged"
+    return await call(c, "ax_act", ref=ref_of(e, label), action="press", **more)
 
 
 async def test_a_risky_press_with_a_client_that_cannot_ask_does_nothing():
@@ -122,7 +122,7 @@ async def test_a_grant_is_for_one_app_and_keys_follow_it():
     w = world()
     async with session(w, "grant") as c:
         await press(c, "Send")
-        await call(c, "screen_key", combo="cmd+return")
+        await call(c, "ax_key", combo="cmd+return")
     assert len(w.asked) == 1 and w.keys() == ["cmd+return"]
 
 
@@ -131,8 +131,8 @@ async def test_confirm_none_never_asks_but_still_refuses_money():
     async with session(w, None) as c:
         sent = await press(c, "Send")
         paid = await press(c, "Pay now")
-        keyed = await call(c, "screen_key", combo="cmd+return")
-        shot = await c.call_tool("screen_capture", {})
+        keyed = await call(c, "ax_key", combo="cmd+return")
+        shot = await c.call_tool("ax_capture", {})
     assert sent.startswith("1. Done") and w.presses("send") == 1
     assert paid.startswith("1. Refused") and w.presses("pay") == 0
     assert keyed.startswith("Done") and shot.content[0].type == "image"  # type: ignore[union-attr]
@@ -143,7 +143,7 @@ async def test_confirm_all_asks_before_every_action():
     w = world(Policy(confirm="all"))
     async with session(w, "once") as c:
         out = await press(c, "Save")
-        key = await call(c, "screen_key", combo="cmd+s")
+        key = await call(c, "ax_key", combo="cmd+s")
     assert out.startswith("1. Done: press Save.") and key.startswith("Done")
     assert len(w.asked) == 2 and "every action is confirmed" in w.asked[0].message
 
@@ -151,13 +151,13 @@ async def test_confirm_all_asks_before_every_action():
 async def test_a_step_that_needs_an_answer_resumes_without_repeating_earlier_steps():
     w = world()
     async with session(w, "once") as c:
-        e = await call(c, "screen_read", mode="outline")
+        e = await call(c, "ax_read", mode="outline")
         steps = [
             {"ref": ref_of(e, "Wrap"), "action": "press"},
             {"ref": ref_of(e, "Send"), "action": "press"},
             {"ref": ref_of(e, "Save"), "action": "press"},
         ]
-        out = await call(c, "screen_act", steps=steps)
+        out = await call(c, "ax_act", steps=steps)
     assert [ln[:3] for ln in out.splitlines() if ln[:1].isdigit()] == ["1. ", "2. ", "3. "]
     assert w.presses("wrap") == 1 and w.presses("send") == 1 and w.presses("save") == 1
 
@@ -165,9 +165,9 @@ async def test_a_step_that_needs_an_answer_resumes_without_repeating_earlier_ste
 async def test_a_decline_in_the_middle_stops_the_steps():
     w = world()
     async with session(w, "decline") as c:
-        e = await call(c, "screen_read", mode="outline")
+        e = await call(c, "ax_read", mode="outline")
         steps = [{"ref": ref_of(e, n), "action": "press"} for n in ("Wrap", "Send", "Save")]
-        out = await call(c, "screen_act", steps=steps)
+        out = await call(c, "ax_act", steps=steps)
     assert "2. Not done: the user declined." in out and "3." not in out
     assert w.presses("wrap") == 1 and w.presses("send") == 0 and w.presses("save") == 0
 
@@ -242,7 +242,7 @@ ACCEPT: InputResponses = {"ask": ElicitResult(action="accept", content={"scope":
 
 async def first_leg(c, **args):
     """The question, without the client's own retry loop, so a test can retry by hand."""
-    r = await c.session.call_tool("screen_act", args, allow_input_required=True)
+    r = await c.session.call_tool("ax_act", args, allow_input_required=True)
     assert isinstance(r, InputRequiredResult)
     return r
 
@@ -254,13 +254,13 @@ def text(result) -> str:
 async def test_the_same_accepted_retry_sent_twice_presses_once():
     w = world()
     async with session(w) as c:
-        ref = ref_of(await call(c, "screen_read", find="Send"), "Send")
+        ref = ref_of(await call(c, "ax_read", find="Send"), "Send")
         args = {"ref": ref, "action": "press"}
         asked = await first_leg(c, **args)
         replies = [
             text(
                 await c.session.call_tool(
-                    "screen_act", args, input_responses=ACCEPT, request_state=asked.request_state
+                    "ax_act", args, input_responses=ACCEPT, request_state=asked.request_state
                 )
             )
             for _ in range(2)
@@ -272,15 +272,15 @@ async def test_the_same_accepted_retry_sent_twice_presses_once():
 async def test_a_retry_for_a_question_this_run_never_asked_does_nothing():
     w = world()
     async with session(w) as c:
-        ref = ref_of(await call(c, "screen_read", find="Send"), "Send")
+        ref = ref_of(await call(c, "ax_read", find="Send"), "Send")
         args = {"ref": ref, "action": "press"}
         asked = await first_leg(c, **args)
     w2 = world()  # a new run: its open questions are empty
     async with session(w2) as c:
-        await call(c, "screen_read", find="Send")
+        await call(c, "ax_read", find="Send")
         try:
             r = await c.session.call_tool(
-                "screen_act", args, input_responses=ACCEPT, request_state=asked.request_state
+                "ax_act", args, input_responses=ACCEPT, request_state=asked.request_state
             )
         except MCPError:
             r = None  # the sealed state does not verify under another run's key
@@ -290,12 +290,12 @@ async def test_a_retry_for_a_question_this_run_never_asked_does_nothing():
 async def test_a_retry_for_another_ref_with_the_same_label_presses_nothing():
     w = world()
     async with session(w) as c:
-        lines = (await call(c, "screen_read", find="Send")).splitlines()
+        lines = (await call(c, "ax_read", find="Send")).splitlines()
         first, second = (ref_of(ln, "Send") for ln in lines if "Send" in ln and "[" in ln)
         asked = await first_leg(c, ref=first, action="press")
         try:
             r = await c.session.call_tool(
-                "screen_act",
+                "ax_act",
                 {"ref": second, "action": "press"},
                 input_responses=ACCEPT,
                 request_state=asked.request_state,
@@ -306,8 +306,8 @@ async def test_a_retry_for_another_ref_with_the_same_label_presses_nothing():
 
 
 async def test_a_grant_belongs_to_the_process_not_the_name():
-    from screen_mcp.backends.base import App
-    from screen_mcp.state import State
+    from axtree_mcp.backends.base import App
+    from axtree_mcp.state import State
 
     st = State(world().fake, Policy())
     old, again, other = (
@@ -322,7 +322,7 @@ async def test_a_grant_belongs_to_the_process_not_the_name():
 async def test_a_question_is_answered_once_and_tokens_are_random():
     w = world()
     async with session(w) as c:
-        ref = ref_of(await call(c, "screen_read", find="Send"), "Send")
+        ref = ref_of(await call(c, "ax_read", find="Send"), "Send")
         tokens = []
         for _ in range(2):
             asked = await first_leg(c, ref=ref, action="press")
@@ -334,4 +334,4 @@ async def test_the_host_in_front_does_not_stop_a_read_of_the_app_used_last():
     w = world()
     w.fake.activate(w.term)
     async with session(w) as c:
-        assert (await call(c, "screen_read", mode="outline")).startswith('<screen app="Mail"')
+        assert (await call(c, "ax_read", mode="outline")).startswith('<window app="Mail"')

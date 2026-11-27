@@ -2,10 +2,10 @@ import itertools
 
 import pytest
 
-from screen_mcp.core.model import Element
-from screen_mcp.core.outline import outline
-from screen_mcp.core.refs import RefTable
-from screen_mcp.core.roles import Role
+from axtree_mcp.core.model import Element
+from axtree_mcp.core.outline import outline
+from axtree_mcp.core.refs import RefTable
+from axtree_mcp.core.roles import Role
 from support import FIXTURES, load_tree
 
 _keys = itertools.count(1)
@@ -170,3 +170,10 @@ def test_names_are_the_same_in_every_read():
     first = outline(root, refs).lines
     assert outline(root, refs, text=True).lines == ["[button e1] A", "[link e2] B"]
     assert outline(root, refs).lines == first == ["[button e1] A", "[link e2] B", "[group e3] G"]
+
+
+def test_text_mode_starts_at_the_web_page_so_tabs_and_toolbars_are_not_content():
+    page = el(Role.WEB, "", el(Role.HEADING, "Guide"), el(Role.TEXT, "", value="Body"))
+    root = el(Role.WINDOW, "", el(Role.TAB, "Tab one"), el(Role.BUTTON, "Back"), page)
+    assert outline(root, RefTable(), text=True).lines == ["# Guide", "Body"]
+    assert outline(root, RefTable()).lines[:2] == ["[button e1] Tab one", "[button e2] Back"]

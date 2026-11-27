@@ -9,11 +9,11 @@ from mcp import Client
 from mcp.server import MCPServer
 from mcp.types import ElicitRequestFormParams, ElicitResult
 
-from screen_mcp.backends.fake import FakeScreen
-from screen_mcp.core.model import Element
-from screen_mcp.core.roles import Role
-from screen_mcp.policy import Policy
-from screen_mcp.server import build
+from axtree_mcp.backends.fake import FakeScreen
+from axtree_mcp.core.model import Element
+from axtree_mcp.core.roles import Role
+from axtree_mcp.policy import Policy
+from axtree_mcp.server import build
 
 
 @pytest.fixture
@@ -102,7 +102,9 @@ def world(
     if with_player:
         fake.add_app("Player", Element(Role.WINDOW), bundle_id="test.player")
     fake.front_pid, fake.host_pid = mail, term
-    return World(fake, mail, term, timer, build(fake, policy or Policy(), timer), [])
+    return World(
+        fake, mail, term, timer, build(fake, policy or Policy(), timer, sleep=lambda _s: None), []
+    )
 
 
 @asynccontextmanager

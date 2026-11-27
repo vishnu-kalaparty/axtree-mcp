@@ -1,6 +1,6 @@
 import pytest
 
-from screen_mcp.core.links import is_local, risk
+from axtree_mcp.core.links import is_local, risk
 from support import read_csv
 
 

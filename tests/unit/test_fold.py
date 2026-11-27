@@ -1,4 +1,4 @@
-from screen_mcp.core.fold import kind, region_name, region_note, region_unchanged, replacing, runs
+from axtree_mcp.core.fold import kind, region_name, region_note, region_unchanged, replacing, runs
 
 
 def link(i: int) -> str:

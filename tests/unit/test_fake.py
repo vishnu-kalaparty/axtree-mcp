@@ -1,11 +1,11 @@
 import pytest
 
-from screen_mcp.backends.base import Backend, Outcome, Settle, Status, Unresponsive
-from screen_mcp.backends.fake import FakeScreen
-from screen_mcp.core.model import Element
-from screen_mcp.core.outline import outline
-from screen_mcp.core.refs import RefTable
-from screen_mcp.core.roles import Role
+from axtree_mcp.backends.base import Backend, Outcome, Settle, Status, Unresponsive
+from axtree_mcp.backends.fake import FakeScreen
+from axtree_mcp.core.model import Element
+from axtree_mcp.core.outline import outline
+from axtree_mcp.core.refs import RefTable
+from axtree_mcp.core.roles import Role
 
 
 def get(fake: FakeScreen, key: str) -> Element:

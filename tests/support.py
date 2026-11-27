@@ -6,8 +6,8 @@ import json
 import re
 from pathlib import Path
 
-from screen_mcp.core.model import Element
-from screen_mcp.core.roles import Role
+from axtree_mcp.core.model import Element
+from axtree_mcp.core.roles import Role
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

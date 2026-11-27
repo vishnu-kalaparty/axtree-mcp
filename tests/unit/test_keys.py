@@ -1,6 +1,6 @@
 import pytest
 
-from screen_mcp.core.keys import KeyRisk, parse, rate, types_text
+from axtree_mcp.core.keys import KeyRisk, parse, rate, types_text
 
 
 @pytest.mark.parametrize(
