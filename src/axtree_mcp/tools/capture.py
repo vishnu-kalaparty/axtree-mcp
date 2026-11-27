@@ -22,7 +22,12 @@ def register(mcp: MCPServer, st: State) -> None:
         user is asked each time. Use ax_read first."""
         resume = load_resume(ctx)
         # on the retry the host app may be in front: the app asked about is in the request state
-        target = (resume and st.app(resume.data["pid"])) or st.pick(app)
+        if resume:  # the app asked about, and only that app
+            target = st.app(resume.data["pid"])
+            if target is None or target.started != resume.data.get("started"):
+                return replies.GONE
+        else:
+            target = st.pick(app)
         if isinstance(target, str):
             return target
         if st.policy.is_private(target):
@@ -36,7 +41,13 @@ def register(mcp: MCPServer, st: State) -> None:
                 grantable=False, label="Capture",
             )  # fmt: skip
             verdict = await gate(
-                ctx, st, q, resume, {"pid": target.pid}, [target.pid], lambda: None
+                ctx,
+                st,
+                q,
+                resume,
+                {"pid": target.pid, "started": target.started},
+                [target.pid],
+                lambda: None,
             )
             if isinstance(verdict, InputRequiredResult | str):
                 return verdict

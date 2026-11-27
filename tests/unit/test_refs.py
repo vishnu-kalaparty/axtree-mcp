@@ -52,7 +52,7 @@ def test_resolve_unknown_name_is_a_clear_error():
 def test_the_last_label_is_kept_and_sanitized():
     refs = RefTable()
     refs.name("a", "button", 'Say "hi" ' + "x" * 100)
-    assert refs.label("e1") == "button “Say 'hi' " + "x" * 51 + "”"
+    assert refs.label("e1") == "button “Say 'hi' " + "x" * 50 + "…”"
     refs.name("a", "button", "Renamed")
     assert refs.label("e1") == "button “Renamed”"
 

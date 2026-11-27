@@ -10,6 +10,7 @@ from axtree_mcp.backends.base import (
     Settle,
     Snapshot,
     Status,
+    Unresponsive,
 )
 from axtree_mcp.backends.macos import (
     actor,
@@ -20,14 +21,17 @@ from axtree_mcp.backends.macos import (
     observer,
     permission,
     reader,
+    wake,
 )
 from axtree_mcp.core.model import Element
+from axtree_mcp.core.outline import has_page
 
 
 class MacBackend:
     def __init__(self) -> None:
         self._observers: dict[int, observer.Observer] = {}
         self._mark = time.monotonic()  # when the last action began
+        self._waker = wake.Waker()
 
     def _watch(self, pid: int) -> observer.Observer:
         if pid not in self._observers:
@@ -45,6 +49,31 @@ class MacBackend:
 
     def host_app(self) -> App | None:
         return apps.host()
+
+    def parents(self) -> list[str]:
+        return apps.parent_names()
+
+    def shortcut_title(self, pid: int, combo: str) -> str | None:
+        return reader.shortcut_title(pid, combo)
+
+    def frontmost(self, pid: int) -> bool:
+        return apps.is_frontmost(pid)
+
+    def chromium_based(self, pid: int) -> bool:
+        return self._waker.chromium_based(pid)
+
+    def wake(self, pid: int) -> bool:
+        def page_built() -> bool:
+            try:
+                return has_page(reader.read(pid).root)
+            except Unresponsive:
+                return False
+
+        return self._waker.wake(pid, page_built)
+
+    def close(self) -> None:
+        """Put back whatever waking an app changed. Also done at exit and on SIGTERM/SIGINT."""
+        self._waker.close()
 
     def title(self, pid: int) -> str:
         app = ax.app_element(pid)
@@ -67,7 +96,7 @@ class MacBackend:
         return None if isinstance(el, ax.Failed | ax.Absent) else reader.element_now(el)
 
     def alive(self, key: Hashable) -> Element | None:
-        return reader.element_now(key.el) if isinstance(key, ax.Key) else None
+        return reader.element_now(key.el, context=True) if isinstance(key, ax.Key) else None
 
     def perform(self, key: Hashable, action: str, text: str | None = None) -> Outcome:
         if not isinstance(key, ax.Key):
@@ -81,18 +110,16 @@ class MacBackend:
             return Outcome(Status.NOT_SENT, f"{combo} has a key this backend does not know")
         return Outcome(Status.SENT)
 
-    def pointer(self, pid: int, action: str, at: Point, to: Point | None = None) -> Outcome:
+    def pointer(self, pid: int, action: str, at: Point, target: Hashable | None = None) -> Outcome:
+        if action != "double_click":
+            return Outcome(Status.NOT_SENT, f"{action} is not a pointer action")
         if not apps.is_frontmost(pid):
             return Outcome(Status.NOT_SENT, "pointer events need the app in front")
         self._mark = time.monotonic()
-        if action == "hover":
-            input.glide_to(at)
-        elif action == "double_click":
-            input.click(at, 2)
-        elif action in ("drag_to", "drag_by"):
-            input.drag(at, to or at)
-        else:
-            return Outcome(Status.NOT_SENT, f"{action} is not a pointer action")
+        el = target.el if isinstance(target, ax.Key) else None
+        verify = (lambda: ax.hit_is(at, el)) if el is not None else None
+        if not input.click(at, 2, verify):
+            return Outcome(Status.NOT_SENT, "something else is at that spot now")
         return Outcome(Status.SENT)
 
     def settle(self, pid: int, timeout: float) -> Settle:
@@ -108,6 +135,10 @@ class MacBackend:
         return capture.png(pid)
 
     def open(self, target: str) -> Outcome:
+        named = next((a for a in self.apps() if a.name.lower() == target.lower()), None)
+        if named is not None and "://" not in target:  # a running app: bring it forward
+            apps.activate(named.pid)
+            return Outcome(Status.SENT)
         why = apps.open_target(target)
         return Outcome(Status.NOT_SENT, why) if why else Outcome(Status.SENT)
 

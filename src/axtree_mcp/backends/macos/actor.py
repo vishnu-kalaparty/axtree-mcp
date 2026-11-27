@@ -4,7 +4,7 @@ an error may still have worked, and says so."""
 import time
 from typing import Any
 
-from axtree_mcp.backends.base import Outcome, Status
+from axtree_mcp.backends.base import NO_OPEN, Outcome, Status
 from axtree_mcp.backends.macos import apps, ax, input, reader
 
 ROWS = {"AXRow", "AXCell", "AXOutlineRow"}
@@ -38,6 +38,19 @@ def _centre(el: Any) -> tuple[float, float] | None:
     return (x + w / 2, y + h / 2)
 
 
+def _menu_owner(el: Any) -> Any | None:
+    """The nearest ancestor that can show a menu (up to five levels up)."""
+    cur = el
+    for _ in range(5):
+        cur = ax.attr(cur, "AXParent")
+        if isinstance(cur, ax.Failed | ax.Absent):
+            return None
+        names = ax.actions(cur)
+        if isinstance(names, list) and "AXShowMenu" in names:
+            return cur
+    return None
+
+
 def _press(el: Any, names: list[str]) -> Outcome:
     for action in ("AXPress", "AXOpen"):
         if action in names:
@@ -49,11 +62,12 @@ def _press(el: Any, names: list[str]) -> Outcome:
         return Outcome(
             Status.NOT_SENT, "it has no press action, and a click needs its app in front"
         )
-    input.click(at)
+    if not input.click(at, verify=lambda: ax.hit_is(at, el)):
+        return Outcome(Status.NOT_SENT, "something else is at that spot now")
     return Outcome(Status.SENT)
 
 
-def _read_back(el: Any, wanted: str, wait: float = 0.5) -> Outcome:
+def _read_back(el: Any, wanted: str, wait: float = 0.5, web: bool = False) -> Outcome:
     """Key events are asynchronous: look for the text for up to half a second."""
     end = time.monotonic() + wait
     while True:
@@ -61,6 +75,12 @@ def _read_back(el: Any, wanted: str, wait: float = 0.5) -> Outcome:
         if isinstance(got, str) and wanted in got:
             return Outcome(Status.SENT)
         if time.monotonic() >= end:
+            pid = ax.pid_of(el)
+            if web and pid is not None and not apps.is_frontmost(pid):
+                return Outcome(
+                    Status.MAYBE_SENT,
+                    "the keys did not reach the page: a browser page may need its window in front",
+                )
             return Outcome(Status.MAYBE_SENT, "the text could not be read back from the field")
         time.sleep(0.05)
 
@@ -77,7 +97,7 @@ def _type(el: Any, text: str) -> Outcome:
         if code not in ax.NOT_DONE:  # it may have worked: typing again could double it
             return outcome(code, "typing")
     input.type_text(pid, text)  # a page, or a field that refuses the write: key events
-    return _read_back(el, text)
+    return _read_back(el, text, web=_in_web(el))
 
 
 def _set_value(el: Any, text: str) -> Outcome:
@@ -113,6 +133,10 @@ def perform(el: Any, action: str, text: str | None) -> Outcome:
             return outcome(names, "reading the actions")
         if action == "press":
             return _press(el, names)
+        if action == "double_click":  # its own open action; no open action: the caller clicks
+            if "AXOpen" in names:
+                return outcome(ax.perform(el, "AXOpen"), "opening")
+            return Outcome(Status.NOT_SENT, NO_OPEN)
         if action == "type":
             return _type(el, text or "")
         if action == "set_value":
@@ -122,6 +146,10 @@ def perform(el: Any, action: str, text: str | None) -> Outcome:
         wanted = {"scroll_to": "AXScrollToVisible", "right_click": "AXShowMenu"}.get(action)
         if wanted is None:
             return Outcome(Status.NOT_SENT, f"{action} is not something this backend does")
-        if wanted not in names:
+        if wanted not in names and action == "right_click":
+            el = _menu_owner(el)  # a row has no menu of its own: the table it is in has
+            names = ax.actions(el) if el is not None else []
+            names = names if isinstance(names, list) else []
+        if wanted not in names or el is None:
             return Outcome(Status.NOT_SENT, f"this element does not offer {wanted}")
         return outcome(ax.perform(el, wanted), action)

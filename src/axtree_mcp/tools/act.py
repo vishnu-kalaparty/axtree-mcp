@@ -10,21 +10,22 @@ from pydantic import BaseModel, Field
 
 from axtree_mcp import replies
 from axtree_mcp.asks import Question, gate, load_resume
-from axtree_mcp.backends.base import App, Outcome, Status
+from axtree_mcp.backends.base import NO_OPEN, App, Outcome, Status
 from axtree_mcp.core import safety
 from axtree_mcp.core.model import Element
-from axtree_mcp.core.outline import label_of
+from axtree_mcp.core.outline import is_secret, label_of, texts_of
 from axtree_mcp.core.refs import Ref, RefError
 from axtree_mcp.core.roles import Role
 from axtree_mcp.core.safety import normalize
+from axtree_mcp.core.text import app_text
 from axtree_mcp.state import State
 
 Action = Literal[
-    "press", "type", "focus", "set_value", "scroll_to", "hover", "right_click", "double_click",
-    "drag_to", "drag_by",
+    "press", "type", "focus", "set_value", "scroll_to", "right_click", "double_click",
 ]  # fmt: skip
-POINTER = {"hover", "double_click", "drag_to", "drag_by"}  # right_click is a menu action
 VERBS = {"press": "Press", "double_click": "Double-click", "set_value": "Change"}
+MAX_TEXT = 4000
+CONTROLS = {0x7F, 0x85, 0x2028, 0x2029}  # DEL, NEL, line and paragraph separator
 MAX_STEPS = 12
 
 
@@ -45,8 +46,14 @@ class Plan:
     reason: str
 
     @property
-    def fp(self) -> tuple[str, str]:
-        return (self.live.role.value, normalize(self.label))
+    def fp(self) -> tuple[str, ...]:
+        """What the user is asked about: the control, why it asks, and the dialog around it."""
+        return (
+            self.live.role.value,
+            normalize(self.label),
+            normalize(self.reason),
+            normalize(self.live.context),
+        )
 
     def describe(self) -> str:
         if self.step.action == "type":
@@ -70,16 +77,34 @@ def prepare(st: State, step: Step) -> Plan | str:
     live = st.backend.alive(ref.key)
     if live is None:
         return replies.gone(st.refs.label(step.ref), step.ref)
-    if "secure" in live.states and step.action in ("type", "set_value"):
+    if is_secret(live) and step.action in ("type", "set_value"):
         return replies.refused("this is a password field, and the user types it")
-    if step.action == "type" and "\n" in (step.text or "") and "multiline" not in live.states:
-        return (
-            "Not done: a newline can only be typed into a multi-line field. "
-            "Use ax_key for Return, which goes through the key rules."
-        )
+    texts = texts_of(live)
+    if step.action == "type" and live.role is not Role.FIELD:
+        return replies.not_sent("type goes only into a text field; this is not one")
+    text = step.text or ""
+    if step.action in ("type", "set_value") and len(text) > MAX_TEXT:
+        return replies.not_sent("the text is longer than 4,000 characters")
+    if step.action == "type" and "\n" in text:
+        if "multiline" not in live.states:
+            return (
+                "Not done: a newline can only be typed into a multi-line field. "
+                "Use ax_key for Return, which goes through the key rules."
+            )
+        if safety.is_composer(texts):  # a newline here may send what is typed
+            return (
+                "Not done: Return may send what is typed in this field, so no newline is typed. "
+                "Use ax_key for Return, which asks."
+            )
+    if step.action in ("type", "set_value"):
+        newline_ok = step.action == "type" and "multiline" in live.states
+        if any(
+            (ord(c) < 32 or ord(c) in CONTROLS) and not (c == "\n" and newline_ok) for c in text
+        ):
+            return replies.not_sent("the text holds a control character, which is never typed")
     label = label_of(live)
     rated = step.action in VERBS and not (step.action == "set_value" and live.role is Role.FIELD)
-    verdict = safety.rate(label) if rated else safety.Routine()
+    verdict = _verdict(st, step, live, texts) if rated else safety.Routine()
     if isinstance(verdict, safety.Refuse):
         return replies.refused_money(label)
     asks = isinstance(verdict, safety.Ask) or st.policy.confirm == "all"
@@ -88,38 +113,54 @@ def prepare(st: State, step: Step) -> Plan | str:
     return Plan(step, ref, app, live, label, asks, reason)
 
 
+def _verdict(st: State, step: Step, live: Element, texts: list[str]) -> safety.Verdict:
+    """What the control may do: every text it exposes, the words of a dialog around it, the value
+    being chosen on a control that is not a field."""
+    found = [
+        safety.rate_texts(
+            [*texts, *([step.text] if step.action == "set_value" and step.text else [])]
+        )
+    ]
+    if live.context and normalize(label_of(live)) not in safety.SAFE_LABELS:
+        found.append(safety.rate_context(live.context))
+    return safety.worst(found)
+
+
 def question(plan: Plan, title: str) -> Question:
     verb = VERBS.get(plan.step.action, plan.step.action.replace("_", " ").capitalize())
     return Question(
-        f"{verb} “{plan.label[:80]}”", plan.app, title, plan.reason, plan.fp,
+        f"{verb} “{app_text(plan.label)}”", plan.app, title, plan.reason, plan.fp,
         label=plan.label,
     )  # fmt: skip
 
 
 def perform(st: State, plan: Plan) -> Outcome:
-    s, live, pid = plan.step, plan.live, plan.app.pid
-    if s.action not in POINTER:
+    """Bring the app forward when the action needs it: keys sent to a browser page, or the pointer
+    as a last resort. Actions through the element's own actions never change the front app."""
+    s, pid = plan.step, plan.app.pid
+    if s.action == "double_click":  # its own open action first; the pointer only without one
+        out = st.backend.perform(plan.ref.key, "double_click")
+        return _click(st, plan) if (out.status, out.detail) == (Status.NOT_SENT, NO_OPEN) else out
+    if not (s.action in ("type", "set_value") and st.backend.chromium_based(pid)):
         return st.backend.perform(plan.ref.key, s.action, s.text)
-    if live.frame is None:
+    ok, said = st.bring_front(plan.app)
+    if not ok:
+        return Outcome(Status.NOT_SENT, said)
+    out = st.backend.perform(plan.ref.key, s.action, s.text)
+    return Outcome(out.status, out.detail or said) if out.status is Status.SENT else out
+
+
+def _click(st: State, plan: Plan) -> Outcome:
+    """A double click with the pointer, for a control with no open action: in front, at the
+    element's centre, checked against what is there when the pointer arrives."""
+    if plan.live.frame is None:
         return Outcome(Status.NOT_SENT, "the element has no position")
-    x, y, w, h = live.frame
-    at, to = (x + w / 2, y + h / 2), None
-    if s.action == "drag_to":
-        try:
-            target = st.backend.alive(st.refs.resolve(s.text or "").key)
-        except RefError:
-            target = None
-        if target is None or target.frame is None:
-            return Outcome(Status.NOT_SENT, "drag_to needs the name of an element to drag to")
-        tx, ty, tw, th = target.frame
-        to = (tx + tw / 2, ty + th / 2)
-    elif s.action == "drag_by":
-        try:
-            dx, dy = (float(n) for n in (s.text or "").split(","))
-        except ValueError:
-            return Outcome(Status.NOT_SENT, 'drag_by needs text like "40,0"')
-        to = (at[0] + dx, at[1] + dy)
-    return st.backend.pointer(pid, s.action, at, to)
+    ok, said = st.bring_front(plan.app)
+    if not ok:
+        return Outcome(Status.NOT_SENT, said)
+    x, y, w, h = plan.live.frame
+    out = st.backend.pointer(plan.app.pid, "double_click", (x + w / 2, y + h / 2), plan.ref.key)
+    return Outcome(out.status, out.detail or said) if out.status is Status.SENT else out
 
 
 def register(mcp: MCPServer, st: State) -> None:
@@ -138,10 +179,11 @@ def register(mcp: MCPServer, st: State) -> None:
         """Act on elements by the names a read gave them (e12). Give ref and action, or steps
         (at most 12, run in order; they stop at the first failure).
 
-        action: press, type (text), focus, set_value (text), scroll_to, hover, right_click,
-        double_click, drag_to (text: the name of the target element), drag_by (text: "dx,dy").
+        action: press, type (text), focus, set_value (text), scroll_to, right_click, double_click.
         A newline is typed only into a multi-line field; use ax_key for Return.
 
+        Dragging and hovering are left to the user: use show to point at the element and say what
+        to do. Typing in a browser, and a double click by pointer, bring the app to the front.
         Every step says Done, Not sent, May have been sent, Refused or Not done. After "May have
         been sent" read again before any retry: the server never repeats a press. The reply ends
         with the lines that changed. Controls that pay or trade are refused. Controls that send,
@@ -179,7 +221,8 @@ def register(mcp: MCPServer, st: State) -> None:
             st.baseline(plan.app)
             out, pid = perform(st, plan), plan.app.pid
             if out.status is Status.SENT:
-                lines.append(f"{n}. {replies.done(plan.describe())}")
+                said = f" {out.detail}" if out.detail else ""
+                lines.append(f"{n}. {replies.done(plan.describe())}{said}")
             elif out.status is Status.NOT_SENT:
                 lines.append(f"{n}. {replies.not_sent(out.detail)}")
                 break
@@ -192,6 +235,6 @@ def register(mcp: MCPServer, st: State) -> None:
         return "\n".join(lines + ([st.changes(app)] if app and sent else []))
 
 
-def recheck(st: State, plan: Plan) -> tuple[str, str] | None:
+def recheck(st: State, plan: Plan) -> tuple[str, ...] | None:
     again = prepare(st, plan.step)
     return None if isinstance(again, str) else again.fp

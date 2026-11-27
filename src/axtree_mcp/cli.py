@@ -21,6 +21,7 @@ def parse(argv: list[str]) -> tuple[str, Policy]:
     p.add_argument("--private", action="append", default=[], help="more private apps")
     p.add_argument("--allow-terminals", action="store_true")
     p.add_argument("--no-capture", action="store_true")
+    p.add_argument("--no-browser-wake", action="store_true", help="never wake a browser page")
     p.add_argument("--quiet-when-running", default="", metavar="BUNDLE_ID")
     a = p.parse_args(argv)
     policy = Policy(
@@ -30,6 +31,7 @@ def parse(argv: list[str]) -> tuple[str, Policy]:
         private=frozenset(n for v in a.private for n in _names(v)),
         allow_terminals=a.allow_terminals,
         no_capture=a.no_capture,
+        no_browser_wake=a.no_browser_wake,
         quiet_when_running=a.quiet_when_running,
     )
     return a.command, policy
@@ -57,11 +59,14 @@ def doctor(backend: Backend | None, say: Callable[[str], None] = print) -> int:
         else "Accessibility permission: not granted."
     )
     host = backend.host_app()
-    say(
-        f"Accessibility belongs to the app that launched this server: {host.name}."
-        if host
-        else "Could not tell which app launched this server."
-    )
+    if host:
+        say(f"Accessibility belongs to the app that launched this server: {host.name}.")
+    else:
+        found = ", ".join(dict.fromkeys(getattr(backend, "parents", list)())) or "none found"
+        say(
+            "Accessibility belongs to the app that started this session. None of this "
+            f"process's parents is a regular app ({found}), so it cannot be named here."
+        )
     return 0 if granted else 1
 
 

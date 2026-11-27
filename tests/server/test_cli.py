@@ -9,7 +9,8 @@ from axtree_mcp.policy import Policy
 def test_the_switches_become_a_policy():
     cmd, p = parse(
         ["--read-only", "--confirm", "all", "--apps", "A,B", "--private", "X", "--private", "Y,Z",
-         "--allow-terminals", "--no-capture", "--quiet-when-running", "x.player"]
+         "--allow-terminals", "--no-capture", "--no-browser-wake",
+         "--quiet-when-running", "x.player"]
     )  # fmt: skip
     assert cmd == "serve"
     assert p == Policy(
@@ -19,6 +20,7 @@ def test_the_switches_become_a_policy():
         private=frozenset({"X", "Y", "Z"}),
         allow_terminals=True,
         no_capture=True,
+        no_browser_wake=True,
         quiet_when_running="x.player",
     )
     assert parse([]) == ("serve", Policy())
@@ -56,4 +58,17 @@ def test_doctor_without_a_host_app():
     fake = FakeScreen()
     lines: list[str] = []
     assert doctor(fake, lines.append) == 0
-    assert "could not tell" in lines[-1].lower()
+    assert lines[-1] == (
+        "Accessibility belongs to the app that started this session. None of this process's "
+        "parents is a regular app (none found), so it cannot be named here."
+    )
+
+
+def test_doctor_lists_the_parents_it_looked_at():
+    class Parents(FakeScreen):
+        def parents(self) -> list[str]:
+            return ["zsh", "claude", "zsh"]
+
+    lines: list[str] = []
+    doctor(Parents(), lines.append)
+    assert "(zsh, claude)" in lines[-1]

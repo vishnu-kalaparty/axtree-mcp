@@ -11,6 +11,7 @@ from AppKit import NSApplicationActivationPolicyRegular, NSRunningApplication, N
 from Foundation import NSURL
 
 from axtree_mcp.backends.base import App
+from axtree_mcp.backends.macos import ax
 
 
 def _app(r: NSRunningApplication) -> App:
@@ -48,6 +49,18 @@ def host() -> App | None:
     return None
 
 
+def parent_names() -> list[str]:
+    """The names of this process's parents, nearest first, for saying what was looked at."""
+    names, pid = [], _parent(os.getpid())
+    while pid > 1 and len(names) < 12:
+        out = subprocess.run(
+            ["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True, check=False
+        ).stdout.strip()
+        names.append(Path(out).name or str(pid))
+        pid = _parent(pid)
+    return names
+
+
 def _windows_front_to_back() -> list[int]:
     """Owner pids of the on-screen windows, front first. Only the owner and the layer are used,
     which need no Screen Recording permission."""
@@ -57,18 +70,19 @@ def _windows_front_to_back() -> list[int]:
 
 
 def front() -> App | None:
-    """The app the user used last, other than the host: the frontmost regular app, or when the
-    host is in front, the owner of the next window behind it."""
+    """The app the user used last, other than the host: the owner of the front-most window that
+    is not the host's. The window order comes from the window server, which is always current;
+    NSWorkspace's frontmost app is stale in a process that runs no run loop."""
     me = host()
     by_pid = {a.pid: a for a in running()}
-    top = NSWorkspace.sharedWorkspace().frontmostApplication()
-    if top is not None:
-        pid = int(top.processIdentifier())
-        if pid in by_pid and (me is None or pid != me.pid):
-            return by_pid[pid]
     behind = (p for p in _windows_front_to_back() if p in by_pid and (me is None or p != me.pid))
     pid = next(behind, None)
     return by_pid[pid] if pid is not None else None
+
+
+def is_frontmost(pid: int) -> bool:
+    """Asked of the app itself: NSWorkspace's answer is stale in a process with no run loop."""
+    return ax.flag(ax.attr(ax.app_element(pid), "AXFrontmost")) is True
 
 
 APP_FOLDERS = (
@@ -103,11 +117,6 @@ def open_target(target: str) -> str | None:
         NSURL.fileURLWithPath_(str(path)), config, None
     )
     return None
-
-
-def is_frontmost(pid: int) -> bool:
-    top = NSWorkspace.sharedWorkspace().frontmostApplication()
-    return top is not None and int(top.processIdentifier()) == pid
 
 
 def activate(pid: int) -> None:

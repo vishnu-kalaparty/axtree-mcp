@@ -113,7 +113,7 @@ def test_a_changed_label_shows_in_the_next_read():
 def test_keys_pointer_open_and_activate_are_logged():
     fake, pid = screen()
     assert fake.press_keys(pid, "cmd+s").status is Status.SENT
-    assert fake.pointer(pid, "hover", (1, 2)).status is Status.SENT
+    assert fake.pointer(pid, "double_click", (1, 2)).status is Status.SENT
     assert fake.open("https://example.com/").status is Status.SENT
     fake.activate(pid)
     assert [c.name for c in fake.log] == ["press_keys", "pointer", "open", "activate"]

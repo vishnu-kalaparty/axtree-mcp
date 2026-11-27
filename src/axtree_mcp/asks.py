@@ -23,10 +23,10 @@ from mcp.types import (
 
 from axtree_mcp import replies
 from axtree_mcp.backends.base import App
-from axtree_mcp.core.text import clean_line
+from axtree_mcp.core.text import app_text
 from axtree_mcp.state import State
 
-Fingerprint = tuple[str, str]  # role and normalized label: what the user was asked about
+Fingerprint = tuple[str, ...]  # what the user was asked about: role, label, reason, dialog
 LAST_LEGACY = "2025-11-25"
 
 
@@ -39,20 +39,25 @@ class Question:
     fp: Fingerprint | None = None
     grantable: bool = True
     label: str = ""  # for the reply when the client cannot show the question
+    named_app: bool = True  # whether the question says which app
 
     @property
     def message(self) -> str:
-        why = re.sub(r'"([^"]*)"', "“\\1”", self.reason)
-        where = f" in {clean_line(self.app.name)}" if self.app else ""
-        lines = [f"{clean_line(self.what)}{where}?", f"Asked because {why}."]
+        why = app_text(re.sub(r'"([^"]*)"', "“\\1”", self.reason), 200)
+        where = f" in {app_text(self.app.name)}" if self.app and self.named_app else ""
+        lines = [f"{app_text(self.what, 120)}{where}?", f"Asked because {why}."]
         if self.title:
-            lines.insert(1, f"Window: {clean_line(self.title)}")
+            lines.insert(1, f"Window: {app_text(self.title)}")
         return "\n".join(lines)
 
     @property
     def schema(self) -> dict[str, Any]:
-        name = clean_line(self.app.name) if self.app else ""
-        choices = ["once", f"for {name} until the server stops"] if self.grantable else ["once"]
+        name = app_text(self.app.name) if self.app else ""
+        choices = (
+            ["once", f"for {name} until the server stops (no more questions in this app)"]
+            if self.grantable
+            else ["once"]
+        )
         field = {"type": "string", "title": "Allow", "enum": choices, "default": "once"}
         return {"type": "object", "properties": {"scope": field}, "required": ["scope"]}
 

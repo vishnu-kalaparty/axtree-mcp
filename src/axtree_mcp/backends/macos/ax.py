@@ -166,6 +166,21 @@ def perform(el: Any, action: str) -> int:
     return AS.AXUIElementPerformAction(el, action)
 
 
+def hit_is(at: tuple[float, float], el: Any) -> bool:
+    """Whether the element at a point on the screen is `el` or something inside it."""
+    err, hit = AS.AXUIElementCopyElementAtPosition(
+        AS.AXUIElementCreateSystemWide(), at[0], at[1], None
+    )
+    cur: Any = hit if err == OK else None
+    for _ in range(12):
+        if cur is None or isinstance(cur, Failed | Absent):
+            return False
+        if CFEqual(cur, el):
+            return True
+        cur = attr(cur, "AXParent")
+    return False
+
+
 def pid_of(el: Any) -> int | None:
     err, pid = AS.AXUIElementGetPid(el, None)
     return int(pid) if err == OK else None

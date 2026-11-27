@@ -1,11 +1,21 @@
 """A screen held in memory, for tests and the benchmark. Build apps from Elements, change them
 later, script a failure, and read the log of every action that was performed."""
 
-from collections.abc import Hashable, Iterator
-from dataclasses import dataclass
+from collections.abc import Callable, Hashable, Iterator
+from dataclasses import dataclass, replace
 from typing import Any, Literal, NamedTuple
 
-from axtree_mcp.backends.base import App, Outcome, Point, Settle, Snapshot, Status, Unresponsive
+from axtree_mcp.backends.base import (
+    NO_OPEN,
+    App,
+    Outcome,
+    Point,
+    Settle,
+    Snapshot,
+    Status,
+    Unresponsive,
+)
+from axtree_mcp.core.keys import parse
 from axtree_mcp.core.model import Element, Frame
 from axtree_mcp.core.roles import Role
 
@@ -39,6 +49,16 @@ class FakeScreen:
         self._fail: dict[Hashable, Literal["before", "after"]] = {}
         self._dirty = False
         self._hung: set[int] = set()
+        self.reads = 0  # how many times a window was read
+        self.chromium: set[int] = set()  # apps that are Chromium-based
+        self.asleep: set[int] = set()  # their pages have built no tree yet
+        self.cannot_wake: set[int] = set()
+        self.stuck: set[int] = set()  # activate does nothing for these
+        self.woken: list[int] = []
+        self.covered: set[Hashable] = set()  # elements with an overlay on top of them
+        self.open_menus: dict[int, tuple[str, Element]] = {}  # a menu open in an app: title, items
+        self.shortcuts: dict[tuple[frozenset[str], str], str] = {}  # a menu's key bindings
+        self.effects: dict[Hashable, Callable[[], None]] = {}  # run after a successful perform
         self.menus: dict[int, Element] = {}  # the menu bar of each app, set by a test
         self.selected: dict[int, str] = {}  # the selected text of each app, set by a test
 
@@ -55,6 +75,11 @@ class FakeScreen:
             App(pid, name, bundle_id, started=float(pid)), title, root, frame
         )
         return pid
+
+    def quit(self, pid: int) -> None:
+        """The app is gone."""
+        self._windows.pop(pid, None)
+        self._used = [p for p in self._used if p != pid]
 
     def hang(self, pid: int) -> None:
         """Reads of this app raise Unresponsive from now on."""
@@ -106,10 +131,14 @@ class FakeScreen:
     def read(self, pid: int) -> Snapshot:
         if pid in self._hung:
             raise Unresponsive(str(pid))
+        self.reads += 1
         w = self._windows[pid]
+        root = _asleep(w.root) if pid in self.asleep else w.root
+        menu, items = self.open_menus.get(pid, ("", None))
         return Snapshot(
-            w.app.name, w.title, w.root, w.frame, self.truncated, self.skipped, self.dialog
-        )
+            w.app.name, w.title, items or root, w.frame, self.truncated, self.skipped,
+            self.dialog, menu,
+        )  # fmt: skip
 
     def menu(self, pid: int, deep: bool) -> Element:
         if pid in self._hung:
@@ -124,10 +153,13 @@ class FakeScreen:
 
     def alive(self, key: Hashable) -> Element | None:
         roots = [w.root for w in self._windows.values()] + list(self.menus.values())
+        roots += [items for _title, items in self.open_menus.values()]
         return next((el for r in roots for el in _walk(r) if el.key == key), None)
 
     def perform(self, key: Hashable, action: str, text: str | None = None) -> Outcome:
         el = self.alive(key)
+        if el is not None and action == "double_click" and action not in el.actions:
+            return Outcome(Status.NOT_SENT, NO_OPEN)  # the caller may use the pointer instead
         if el is None or action not in el.actions:
             return Outcome(Status.NOT_SENT, f"{key!r} is gone or does not offer {action}")
         when = self._fail.pop(key, None)
@@ -138,6 +170,8 @@ class FakeScreen:
             el.value = text or ""
         elif action == "press" and el.states & {"on", "off"}:
             el.states ^= {"on", "off"}
+        if key in self.effects:
+            self.effects[key]()
         if when == "after":
             return Outcome(Status.MAYBE_SENT, "scripted failure after acting")
         return Outcome(Status.SENT)
@@ -146,7 +180,9 @@ class FakeScreen:
         self._record(Call("press_keys", pid, combo))
         return Outcome(Status.SENT)
 
-    def pointer(self, pid: int, action: str, at: Point, to: Point | None = None) -> Outcome:
+    def pointer(self, pid: int, action: str, at: Point, target: Hashable | None = None) -> Outcome:
+        if target in self.covered:  # something else is at the spot
+            return Outcome(Status.NOT_SENT, "something else is at that spot now")
         self._record(Call("pointer", pid, action))
         return Outcome(Status.SENT)
 
@@ -161,15 +197,45 @@ class FakeScreen:
 
     def open(self, target: str) -> Outcome:
         self._record(Call("open", target))
+        named = next((a for a in self.apps() if a.name == target), None)
+        if named:
+            self.activate(named.pid)
         return Outcome(Status.SENT)
 
     def activate(self, pid: int) -> None:
         self.log.append(Call("activate", pid))
-        self.front_pid = pid
+        if pid not in self.stuck:
+            self.front_pid = pid
+
+    def bind(self, combo: str, title: str) -> None:
+        """A menu item with this title is bound to the combo."""
+        self.shortcuts[parse(combo)] = title
+
+    def shortcut_title(self, pid: int, combo: str) -> str | None:
+        return self.shortcuts.get(parse(combo))
+
+    def frontmost(self, pid: int) -> bool:
+        return self.front_pid == pid
+
+    def chromium_based(self, pid: int) -> bool:
+        return pid in self.chromium
+
+    def wake(self, pid: int) -> bool:
+        self.woken.append(pid)
+        if pid in self.cannot_wake:
+            return False
+        self.asleep.discard(pid)
+        return True
 
     def _record(self, call: Call) -> None:
         self.log.append(call)
         self._dirty = True
+
+
+def _asleep(el: Element) -> Element:
+    """The tree as an app shows it before its pages have built theirs: web areas are empty."""
+    kids = [] if el.role is Role.WEB else [_asleep(c) for c in el.children]
+    return replace(el, children=kids)
 
 
 def _walk(el: Element) -> Iterator[Element]:

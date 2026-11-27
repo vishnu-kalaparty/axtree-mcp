@@ -56,7 +56,7 @@ async def test_the_question_is_built_from_the_live_label():
         "Press “Send” in Mail?\nWindow: Draft\nAsked because the label says “send”."
     )
     scope = q.requested_schema["properties"]["scope"]["enum"]
-    assert scope == ["once", "for Mail until the server stops"]
+    assert scope == ["once", "for Mail until the server stops (no more questions in this app)"]
 
 
 async def test_a_label_swapped_after_the_accept_presses_nothing():
@@ -335,3 +335,55 @@ async def test_the_host_in_front_does_not_stop_a_read_of_the_app_used_last():
     w.fake.activate(w.term)
     async with session(w) as c:
         assert (await call(c, "ax_read", mode="outline")).startswith('<window app="Mail"')
+
+
+async def test_an_app_that_quit_while_the_user_decided_gets_nothing_and_nothing_goes_elsewhere():
+    w = world()
+
+    def quit_app(world_, _params):
+        world_.fake.quit(world_.mail)
+        return "once"
+
+    async with session(w, quit_app) as c:
+        out = await call(c, "ax_key", combo="cmd+return")
+    assert out == "Not done: the app asked about is gone. Read again."
+    assert w.keys() == []  # not into the host app either
+
+
+async def test_a_press_for_an_app_that_quit_is_not_sent():
+    w = world()
+
+    def quit_app(world_, _params):
+        world_.fake.quit(world_.mail)
+        return "once"
+
+    async with session(w, quit_app) as c:
+        out = await press(c, "Send")
+    assert "no longer running" in out and w.presses() == 0
+
+
+async def test_a_capture_for_an_app_that_quit_while_the_user_decided_takes_nothing():
+    w = world()
+
+    def quit_app(world_, _params):
+        world_.fake.quit(world_.mail)
+        return "once"
+
+    async with session(w, quit_app) as c:
+        r = await c.call_tool("ax_capture", {})
+    assert r.content[0].type == "text"  # type: ignore[union-attr]
+    assert "gone" in r.content[0].text  # type: ignore[union-attr]
+
+
+async def test_an_answer_about_one_dialog_cannot_be_used_on_another_with_the_same_button():
+    w = world()
+    w.fake.change("save", name="OK", context="Delete 3 files?")
+
+    def other_dialog(world_, _params):
+        world_.fake.change("save", context="Delete every file on this disk?")  # same button
+        return "once"
+
+    async with session(w, other_dialog) as c:
+        out = await press(c, "OK")
+    assert out == "1. Not done: the control changed while the user was deciding. Read again."
+    assert w.presses() == 0

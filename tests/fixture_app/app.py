@@ -56,15 +56,17 @@ class Controller(NSObject):
     def sheet_(self, sender):
         win = sender.window()
         sheet = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
-            ((0, 0), (300, 120)),
+            ((0, 0), (300, 140)),
             AppKit.NSWindowStyleMaskTitled,
             AppKit.NSBackingStoreBuffered,
             False,
         )
         box = sheet.contentView()
         box.addSubview_(text("Sheet message", (20, 70, 260, 24), label=True))
+        box.addSubview_(text("Delete 3 files?", (20, 95, 260, 24), label=True))
         close = button("Close sheet", (20, 20, 120, 28), self, "closeSheet:")
         box.addSubview_(close)
+        box.addSubview_(button("OK", (160, 20, 100, 28), self, "closeSheet:"))
         self.sheet = sheet
         win.beginSheet_completionHandler_(sheet, None)
 
@@ -121,6 +123,11 @@ def main() -> None:
         for entry in entries:
             item = sub.addItemWithTitle_action_keyEquivalent_(entry, "menu:", "")
             item.setTarget_(ctl)
+            if entry == "Do thing":  # a shortcut, for the tests that rate it
+                item.setKeyEquivalent_("d")
+                item.setKeyEquivalentModifierMask_(
+                    AppKit.NSEventModifierFlagShift | AppKit.NSEventModifierFlagCommand
+                )
         top.setSubmenu_(sub)
         menubar.addItem_(top)
     app.setMainMenu_(menubar)
@@ -131,6 +138,9 @@ def main() -> None:
     second.setAccessibilityLabel_("Notes")
     secret = text("hunter2", (20, 530, 220, 24), secure=True)
     secret.setAccessibilityLabel_("Password")
+    card = text("4111111111111111", (260, 530, 220, 24))
+    card.setAccessibilityLabel_("Card number")
+    v.addSubview_(card)
     for view in (first, second, secret):
         v.addSubview_(view)
     check = button("Wrap", (20, 495, 120, 24), None, None, AppKit.NSButtonTypeSwitch)
@@ -159,6 +169,10 @@ def main() -> None:
     table.addTableColumn_(col)
     table.setDataSource_(rows)
     table.setAccessibilityLabel_("Rows")
+    context = AppKit.NSMenu.alloc().initWithTitle_("Row")
+    for entry in ("Rename row", "Delete row"):
+        context.addItemWithTitle_action_keyEquivalent_(entry, "menu:", "").setTarget_(ctl)
+    table.setMenu_(context)  # the menu a right click on a row opens
     scroll.setDocumentView_(table)
     v.addSubview_(scroll)
     web = WebKit.WKWebView.alloc().initWithFrame_configuration_(

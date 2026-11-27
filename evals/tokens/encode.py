@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from axtree_mcp.core import fold
-from axtree_mcp.core.diff import Changes, Full, compare
+from axtree_mcp.core.diff import after_action
 from axtree_mcp.core.model import Element
 from axtree_mcp.core.outline import outline
 from axtree_mcp.core.refs import RefTable
@@ -91,11 +91,16 @@ def raw_tree(root: Element) -> str:
 
 
 def after_press(before: Element, after: Element, pressed: str) -> str:
-    """What ax_act sends back after one press: the step line, then only the changed lines."""
-    diff = compare(lines(before, False), lines(after, False))
-    shown = diff.lines if isinstance(diff, Full | Changes) else []
+    """What ax_act sends back after one press: the step line, then the changed outline lines, or
+    when only text changed, the changed text lines (at most 12)."""
+    got = after_action(
+        lines(before, False), lines(after, False), lines(before, True), lines(after, True)
+    )
     say = f"1. Done: press {pressed}."
-    return say + "\n" + wrap(shown, "App", "Window") if shown else say + "\nNo visible change."
+    if got is None:
+        return say + "\nNo visible change."
+    more = f"\n({got.more} more changed lines; read with mode text)" if got.more else ""
+    return f"{say}\n{wrap(got.lines, 'App', 'Window')}{more}"
 
 
 def sizes(window: dict[str, Any]) -> dict[str, int | None]:

@@ -24,6 +24,13 @@ def clean_line(s: str) -> str:
     return " ".join(strip_controls(sanitize(s)).split())
 
 
+def app_text(s: str, limit: int = 80) -> str:
+    """Any string that comes from an app, made safe to put in a reply or a question: one plain
+    line (no newline can start a forged line), cut at `limit` characters."""
+    one = clean_line(s[: limit * 4])
+    return one if len(one) <= limit else one[: limit - 1] + "\u2026"
+
+
 def wrap(lines: list[str], app: str, title: str) -> str:
     head = f'<window app="{clean_line(app)}" title="{clean_line(title)}" untrusted>'
     return "\n".join([head, *map(clean_line, lines), "</window>"])

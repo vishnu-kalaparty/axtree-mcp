@@ -1,4 +1,4 @@
-from axtree_mcp.core.diff import Changes, Full, Unchanged, compare
+from axtree_mcp.core.diff import After, Changes, Full, Unchanged, after_action, compare
 
 READ = [
     "# Settings",
@@ -62,3 +62,30 @@ def test_half_of_the_lines_is_still_changes_more_is_full():
 
 def test_only_a_new_order_is_unchanged():
     assert compare(["a", "b"], ["b", "a"]) == Unchanged()
+
+
+OUT = [f"[button e{i}] Item {i}" for i in range(1, 7)]
+TEXT = ["Saved: 0", *OUT]
+
+
+def test_an_outline_change_is_the_reply():
+    out2 = [*OUT[:1], "[button e2] Item 2 (on)", *OUT[2:]]
+    got = after_action(OUT, out2, TEXT, ["Saved: 0", *out2])
+    assert got == After(["~ [button e2] Item 2 (on)"])
+
+
+def test_when_only_text_changed_the_changed_text_lines_are_the_reply():
+    text2 = ["Saved: 1", *OUT]
+    got = after_action(OUT, OUT, TEXT, text2)
+    assert got == After(["+ Saved: 1", "- Saved: 0"], 0, text=True)
+
+
+def test_nothing_changed_is_none():
+    assert after_action(OUT, OUT, TEXT, TEXT) is None
+
+
+def test_text_lines_are_capped_and_the_rest_counted():
+    before = [f"line {i}" for i in range(40)]
+    now = [f"new {i}" for i in range(40)]
+    got = after_action(OUT, OUT, before, now, cap=12)
+    assert got is not None and len(got.lines) == 12 and got.more == 68 and got.text

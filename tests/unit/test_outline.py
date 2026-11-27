@@ -3,7 +3,7 @@ import itertools
 import pytest
 
 from axtree_mcp.core.model import Element
-from axtree_mcp.core.outline import outline
+from axtree_mcp.core.outline import _says_it_all, outline
 from axtree_mcp.core.refs import RefTable
 from axtree_mcp.core.roles import Role
 from support import FIXTURES, load_tree
@@ -177,3 +177,81 @@ def test_text_mode_starts_at_the_web_page_so_tabs_and_toolbars_are_not_content()
     root = el(Role.WINDOW, "", el(Role.TAB, "Tab one"), el(Role.BUTTON, "Back"), page)
     assert outline(root, RefTable(), text=True).lines == ["# Guide", "Body"]
     assert outline(root, RefTable()).lines[:2] == ["[button e1] Tab one", "[button e2] Back"]
+
+
+def row(*cells: Element, text: str = "") -> Element:
+    return el(Role.ROW, text, *cells)
+
+
+def test_a_row_and_its_own_text_cell_are_one_line():
+    table = el(
+        Role.OTHER,
+        "",
+        row(el(Role.FIELD, "", value="Row 0")),
+        row(el(Role.TEXT, "", value="Row 1")),
+    )
+    assert lines(table) == ["[item e1] Row 0", "[item e2] Row 1"]
+
+
+def test_a_row_whose_cell_is_wrapped_in_an_unnamed_cell_is_still_one_line():
+    inner = el(Role.CELL, "", el(Role.FIELD, "", value="Row 0"))
+    assert lines(row(inner)) == ["[item e1] Row 0"]
+
+
+def test_a_row_with_a_button_keeps_it():
+    got = lines(row(el(Role.TEXT, "", value="Row 0"), el(Role.BUTTON, "Delete")))
+    assert got == ["[item e1] Row 0 Delete", "[button e2] Delete"]
+
+
+def test_a_row_with_an_unnamed_control_is_not_said_in_full_by_its_text():
+    r = row(el(Role.TEXT, "", value="Row 0"), el(Role.CHECKBOX, ""))
+    assert not _says_it_all(r, "Row 0")
+
+
+def test_a_row_with_two_cells_of_different_text_keeps_both():
+    got = lines(row(el(Role.FIELD, "", value="Ann"), el(Role.FIELD, "", value="Bob")))
+    assert got == ["[item e1] Ann Bob", "[field e2] Ann", "[field e3] Bob"]
+
+
+def test_a_cell_whose_text_differs_from_the_row_keeps_its_line():
+    got = lines(row(el(Role.FIELD, "", value="Other"), text="Row label"))
+    assert got == ["[item e1] Row label", "[field e2] Other"]
+
+
+def test_text_mode_does_not_drop_cells():
+    got = lines(row(el(Role.CELL, "", value="Row 0")), text=True)
+    assert got == ["Row 0"]
+
+
+def test_menu_items_are_lines_of_kind_item_with_their_states_and_no_separators():
+    got = lines(
+        el(
+            Role.MENU,
+            "",
+            el(Role.MENU_ITEM, "PDF", states=frozenset({"on"})),
+            el(Role.MENU_ITEM, "PNG"),
+            el(Role.MENU_ITEM, ""),
+            el(Role.MENU_ITEM, "More", states=frozenset({"submenu"})),
+            el(Role.MENU_ITEM, "Remove", states=frozenset({"disabled", "selected"})),
+        )
+    )
+    assert got == [
+        "[item e1] PDF (on)",
+        "[item e2] PNG",
+        "[item e3] More (has submenu)",
+        "[item e4] Remove (selected, disabled)",
+    ]
+
+
+@pytest.mark.parametrize("label", ["Card number", "CVV", "One-time code", "IBAN"])
+def test_a_sensitive_field_is_never_read_in_either_mode(label: str):
+    field = el(Role.FIELD, label, value="4111111111111111")
+    for text in (False, True):
+        result = outline(el(Role.WINDOW, "", field), RefTable(), None, text)
+        assert result.lines == [f"[secure field] {label} (not read; the user types it)"]
+        assert result.has_secure_field and "4111" not in "".join(result.lines)
+
+
+def test_a_field_with_a_sensitive_tooltip_is_secure_too():
+    field = el(Role.FIELD, "Code", value="123456", texts=("Your verification code",))
+    assert lines(field) == ["[secure field] Code (not read; the user types it)"]

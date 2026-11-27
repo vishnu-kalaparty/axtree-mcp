@@ -16,6 +16,8 @@ class Role(StrEnum):
     TAB = "tab"
     POPUP = "popup"
     DISCLOSURE = "disclosure"
+    MENU = "menu"  # an open menu: a pop-up's, a context menu's
+    MENU_ITEM = "menu_item"
     LINK = "link"
     HEADING = "heading"
     TEXT = "text"

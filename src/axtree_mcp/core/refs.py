@@ -3,7 +3,7 @@
 from collections.abc import Hashable
 from typing import NamedTuple
 
-from axtree_mcp.core.text import sanitize
+from axtree_mcp.core.text import app_text
 
 
 class RefError(Exception):
@@ -35,7 +35,7 @@ class RefTable:
             self._names[key] = f"e{len(self._names) + 1}"
             self._refs[self._names[key]] = Ref(key, self._pid)
         name = self._names[key]
-        self._labels[name] = f"{kind} \u201c{sanitize(label)[:60]}\u201d"
+        self._labels[name] = f"{kind} \u201c{app_text(label, 60)}\u201d"
         return name
 
     def resolve(self, name: str) -> Ref:

@@ -43,18 +43,10 @@ def test_the_checkbox_toggles(fixture: Fixture):
 
 
 def test_a_pointer_event_is_refused_while_the_fixture_is_behind(fixture: Fixture):
-    out = fixture.backend.pointer(fixture.pid, "hover", (10.0, 10.0))
+    if fixture.backend.frontmost(fixture.pid):  # setting a field's focus can activate the app
+        pytest.skip("the fixture came to the front by itself, so it is not behind")
+    out = fixture.backend.pointer(fixture.pid, "double_click", (10.0, 10.0))
     assert out.status is Status.NOT_SENT and "in front" in out.detail
-
-
-@FOCUS
-def test_hover_glides_to_the_element_and_stays(fixture: Fixture):
-    fixture.backend.activate(fixture.pid)
-    send = fixture.element("Send")
-    x, y, w, h = send.frame  # type: ignore[misc]
-    target = (x + w / 2, y + h / 2)
-    assert fixture.backend.pointer(fixture.pid, "hover", target).status is Status.SENT
-    assert input.position() == pytest.approx(target, abs=1.0)
 
 
 def test_typing_falls_back_to_key_events_when_the_write_is_refused(fixture: Fixture, monkeypatch):

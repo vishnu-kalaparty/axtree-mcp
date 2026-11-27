@@ -15,7 +15,8 @@ Run the tests with [uv](https://docs.astral.sh/uv/):
 
 The macOS tests start a small window of their own and are skipped without the
 Accessibility permission. Set `AXTREE_FOCUS_TESTS=1` to add the tests that need
-that window in front.
+that window in front. `AXTREE_BROWSER_TESTS=1` starts a separate Brave or Chrome
+instance with a throwaway profile for the Chromium checks.
 
 Checks: `uv run ruff check`, `uv run ruff format --check`, `uv run pyright`.
 

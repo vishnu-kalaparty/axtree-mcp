@@ -80,3 +80,12 @@ def test_block_names_the_reason():
         Policy(apps=frozenset({"other"})).block(mail, acting=False)
         == "Mail is not in the allowed apps"
     )
+
+
+@pytest.mark.parametrize(
+    "bundle",
+    ["me.proton.pass.electron", "in.sinew.enpass-desktop", "com.nordsec.nordpass",
+     "com.keepersecurity.keeper", "com.markmcguill.strongbox.mac", "com.authy.authy-desktop"],
+)  # fmt: skip
+def test_more_password_managers_and_authenticators_are_private(bundle: str):
+    assert Policy().is_private(App(1, "X", bundle))

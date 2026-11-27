@@ -85,4 +85,126 @@ Payments settings,routine
 Make a note,routine
 Trader Joe's,routine
 Save,routine
+Sénd,ask
+Sènd,ask
+Délete,ask
+Se\U00000301nd,ask
+\U0000ff33énd,ask
+ÉRASE,ask
+Páy now,refuse
+Pa\U00000301y now,refuse
+Upload,ask
+Invite,ask
+Unsubscribe,ask
+Uninstall,ask
+Deactivate,ask
+Discard,ask
+Overwrite,ask
+Reset,ask
+Revoke,ask
+Merge,ask
+Deploy,ask
+Upload photos,ask
+Uploads folder,routine
+Merged,routine
+Resettlement,routine
+Invited guests,routine
+Deployment,routine
+Discarded items,routine
+Resets,routine
+Revoked,routine
+Log Out,ask
+Log out Sam…,ask
+Shut Down…,ask
+Restart,ask
+Restart…,ask
+Force Quit,ask
+Force Quit Applications…,ask
+Logout page,routine
+Logged out,routine
+Shut down time,ask
+Restarting,routine
+Restarted,routine
+Force quitting,routine
+Log outs,routine
+Subm\U00000131t,ask
+S\U00003164end,ask
+S\U00002800end,ask
+Dele\U00001160te,ask
+Sen\U0000115Fd,ask
+Del\U0000FFA0ete,ask
+Forward,ask
+Trash,ask
+Tweet,ask
+Upgrade,ask
+Renew,ask
+Redeem,ask
+Wipe,ask
+Grant,ask
+Run,ask
+Execute,ask
+Clear all,ask
+Cancel subscription,ask
+Cancel plan,ask
+Close account,ask
+Create account,ask
+Add card,ask
+Get,ask
+Forwarded,routine
+Forwarding,routine
+Trashed,routine
+Tweets,routine
+Upgrades,routine
+Renewal,routine
+Redeemed,routine
+Wiper,routine
+Granted,routine
+Running,routine
+Executive,routine
+Clear,routine
+Get started,routine
+Getting,routine
+Create,routine
+Add,routine
+Cards,routine
+Accounts,routine
+$4.99,refuse
+4\U0000002c99 EUR,refuse
+\U000020ac10,refuse
+USD 5.00,refuse
+12.50 GBP,refuse
+\U000000a33,refuse
+\U000000a512000,refuse
+4.99 stars,routine
+Page 4,routine
+99 problems,routine
+$,routine
+10,routine
+删除,ask
+削除,ask
+삭제,ask
+удалить,ask
+borrar,ask
+elimina,ask
+excluir,ask
+apagar,ask
+usuń,ask
+отправить,ask
+invia,ask
+보내기,ask
+wyślij,ask
+оплатить,refuse
+купить,refuse
+paga,refuse
+acquista,refuse
+bestellen,refuse
+zahlen,refuse
+支払う,refuse
+注文,refuse
+commander,refuse
+zapłać,refuse
+kup,refuse
+Eliminated,routine
+Pagan,routine
+Kupa,routine
 ,routine

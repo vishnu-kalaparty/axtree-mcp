@@ -272,14 +272,14 @@ async def test_typing_into_a_password_field_is_refused():
     assert out.startswith("1. Refused: ") and "password" in out and w.fake.count("type") == 0
 
 
-async def test_pointer_actions_go_through_the_backend_at_the_element():
+async def test_a_double_click_with_no_open_action_uses_the_pointer_at_the_element():
     w = world()
     w.fake.change("save", frame=(10, 10, 20, 10))
     async with session(w) as c:
         e = await call(c, "ax_read", **READ)
-        out = await call(c, "ax_act", ref=ref_of(e, "Save"), action="hover")
-    assert out.startswith("1. Done: hover Save.")
-    assert [x.action for x in w.fake.log if x.name == "pointer"] == ["hover"]
+        out = await call(c, "ax_act", ref=ref_of(e, "Save"), action="double_click")
+    assert out.startswith("1. Done: double click Save.")
+    assert [x.action for x in w.fake.log if x.name == "pointer"] == ["double_click"]
 
 
 async def test_keys_that_do_nothing_risky_just_go():
@@ -479,3 +479,98 @@ async def test_a_backend_that_cannot_open_says_why():
     w.server = build(w.fake, Policy(), w.timer)
     async with session(w) as c:
         assert await call(c, "ax_open", target="Nope") == "Not sent: no app called Nope was found."
+
+
+async def test_a_press_that_only_changes_text_shows_the_new_text_line():
+    w = world()
+    w.fake.effects["save"] = lambda: w.fake.change("status", value="Saved: 1")
+    async with session(w) as c:
+        e = await call(c, "ax_read", mode="outline")
+        out = await call(c, "ax_act", ref=ref_of(e, "Save"), action="press")
+    assert out.startswith("1. Done: press Save.\n<window") and "Saved: 1" in out
+    assert "No visible change" not in out
+    assert w.fake.reads == 2  # the read before, and one after: the text came from the same read
+
+
+async def test_the_text_change_is_then_known_so_a_later_text_read_is_unchanged():
+    w = world()
+    w.fake.effects["save"] = lambda: w.fake.change("status", value="Saved: 1")
+    async with session(w) as c:
+        e = await call(c, "ax_read", mode="outline")
+        await call(c, "ax_read", mode="text")
+        await call(c, "ax_act", ref=ref_of(e, "Save"), action="press")
+        assert await call(c, "ax_read", mode="text") == "unchanged"
+        assert await call(c, "ax_read", mode="outline") == "unchanged"
+
+
+async def test_an_outline_change_wins_over_a_text_change():
+    w = world()
+    w.fake.effects["wrap"] = lambda: w.fake.change("status", value="Wrapped")
+    async with session(w) as c:
+        e = await call(c, "ax_read", mode="outline")
+        out = await call(c, "ax_act", ref=ref_of(e, "Wrap"), action="press")
+    assert "~ [button e4] Wrap (off)" in out and "Wrapped" not in out
+
+
+async def test_more_than_twelve_changed_text_lines_are_counted_not_shown():
+    w = world()
+    for i in range(20):
+        w.root.children.append(Element(Role.TEXT, "", value=f"Row {i}", key=f"row{i}"))
+
+    def change() -> None:
+        for i in range(20):
+            w.fake.change(f"row{i}", value=f"Changed {i}")
+
+    w.fake.effects["save"] = change
+    async with session(w) as c:
+        e = await call(c, "ax_read", mode="outline")
+        out = await call(c, "ax_act", ref=ref_of(e, "Save"), action="press")
+        again = await call(c, "ax_read", mode="text")
+    assert "Changed 11" in out and "Changed 12" not in out
+    assert out.count("Changed") <= 12 and "(28 more changed lines; read with mode text)" in out
+    assert "Changed 19" in again  # the lines that were not shown are still news to the model
+
+
+async def test_a_press_that_changes_nothing_looks_twice_and_says_so():
+    pauses: list[float] = []
+    w = world()
+    w.server = build(w.fake, Policy(), w.timer, sleep=pauses.append)
+    async with session(w) as c:
+        e = await call(c, "ax_read", mode="outline")
+        out = await call(c, "ax_act", ref=ref_of(e, "Save"), action="press")
+    assert out == "1. Done: press Save.\nNo visible change."
+    assert pauses == [0.25] and w.fake.reads == 3  # before, after, and the second look
+
+
+def with_a_web_view(w) -> None:
+    """The window holds a web page next to its native controls, like a browser or a web view."""
+    w.root.children.append(Element(Role.WEB, "", children=[Element(Role.HEADING, "Guide")]))
+
+
+async def test_a_press_that_changes_only_the_native_counter_shows_it_next_to_a_web_view():
+    w = world()
+    with_a_web_view(w)
+    w.fake.effects["save"] = lambda: w.fake.change("status", value="Saved: 1")
+    async with session(w) as c:
+        e = await call(c, "ax_read", mode="outline")
+        out = await call(c, "ax_act", ref=ref_of(e, "Save"), action="press")
+    assert "Saved: 1" in out and "No visible change" not in out
+
+
+async def test_mode_text_still_starts_at_the_web_page():
+    w = world()
+    with_a_web_view(w)
+    async with session(w) as c:
+        text = await call(c, "ax_read", mode="text")
+    assert text.splitlines()[1] == "# Guide" and "Saved:" not in text
+
+
+async def test_an_action_reply_does_not_carry_the_count_note_but_a_read_does():
+    w = world()
+    w.fake.skipped = 5
+    w.fake.effects["wrap"] = lambda: w.fake.change("status", value="Wrapped")
+    async with session(w) as c:
+        read = await call(c, "ax_read", mode="outline")
+        act = await call(c, "ax_act", ref=ref_of(read, "Wrap"), action="press")
+    assert "5 elements were not read" in read and "elements outside the window" in read
+    assert "were not read" not in act and "were left out" not in act

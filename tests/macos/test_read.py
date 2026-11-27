@@ -85,7 +85,8 @@ def test_every_element_costs_one_call_and_a_table_one_more(fixture: Fixture, mon
     monkeypatch.setattr(ax, "attr", attr)
     reader._walk(win, 0, reader._Walk(time.monotonic() + 3, set(), set()))
     assert counts and all(n == 1 for (_k, name), n in counts.items() if name == "batch")
-    assert {name for (_k, name) in counts} <= {"batch", "AXVisibleRows"}
+    # a table adds its visible rows, and the role of its last child (an open context menu)
+    assert {name for (_k, name) in counts} <= {"batch", "AXVisibleRows", "AXRole"}
     assert all(n == 1 for n in counts.values())
 
 
@@ -95,3 +96,12 @@ def test_the_order_of_a_read_does_not_depend_on_where_the_focus_is(fixture: Fixt
         assert fixture.backend.perform(fixture.element(field).key, "focus").status.value == "sent"
         orders.append(lines(fixture))
     assert orders[0] == orders[1]
+
+
+def test_a_card_number_field_is_secure_and_its_value_is_never_stored(fixture: Fixture):
+    snap = fixture.backend.read(fixture.pid)
+    card = [e for e in walk(snap.root) if e.name == "Card number"]
+    assert card and "secure" in card[0].states and card[0].value == ""
+    for text in (False, True):
+        assert "4111" not in "\n".join(lines(fixture, text))
+    assert "4111" not in repr(snap)

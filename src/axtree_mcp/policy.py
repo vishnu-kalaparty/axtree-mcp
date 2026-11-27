@@ -16,6 +16,18 @@ PRIVATE_APPS = frozenset(
         "org.keepassxc.keepassxc",
         "com.lastpass.lastpass",
         "com.dashlane.dashlanephonefinal",
+        "me.proton.pass.electron",
+        "in.sinew.enpass-desktop",
+        "com.nordsec.nordpass",
+        "com.keepersecurity.keeper",
+        "com.callpod.keepermac.lite",
+        "com.markmcguill.strongbox",
+        "com.markmcguill.strongbox.mac",
+        "com.authy.authy-desktop",
+        "com.twilio.authy",
+        "com.yubico.authenticator",
+        "com.bitwarden.authenticator",
+        "com.2fas.2fas",
     }
 )
 # Terminal apps: typing into a shell is running code. Bundle ids.
@@ -47,6 +59,7 @@ class Policy:
     private: frozenset[str] = frozenset()  # added to PRIVATE_APPS, by bundle id or name
     allow_terminals: bool = False
     no_capture: bool = False
+    no_browser_wake: bool = False  # never turn on accessibility in a browser
     quiet_when_running: str = ""  # a bundle id: while it runs, the host comes forward late
 
     def is_private(self, app: App) -> bool:

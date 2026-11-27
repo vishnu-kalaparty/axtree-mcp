@@ -13,6 +13,9 @@ __all__ = ["Settle"]
 Point = tuple[float, float]
 
 
+NO_OPEN = "it has no open action"  # a double click needs the pointer instead
+
+
 class Status(StrEnum):
     SENT = "sent"
     NOT_SENT = "not_sent"
@@ -52,6 +55,7 @@ class Snapshot:
     truncated: bool = False  # a cap on time or size ended the read early
     skipped: int = 0  # elements not read: past a cap, or the rows of a table that are off screen
     dialog: str = ""  # the label of a dialog or sheet read alone; the window behind it is not read
+    menu: str = ""  # the title of an open menu read alone, in place of the window behind it
 
 
 class Backend(Protocol):
@@ -77,6 +81,23 @@ class Backend(Protocol):
         """The selected text of the focused element. Never a password field's."""
         ...
 
+    def frontmost(self, pid: int) -> bool:
+        """Whether the app is in front, as the app itself says."""
+        ...
+
+    def chromium_based(self, pid: int) -> bool:
+        """A Chromium browser or an Electron app: its pages build a tree only when asked."""
+        ...
+
+    def wake(self, pid: int) -> bool:
+        """Ask a Chromium-based app to build its page tree. True when a page appeared. What was
+        changed is put back when the backend is closed."""
+        ...
+
+    def shortcut_title(self, pid: int, combo: str) -> str | None:
+        """The title of the menu item bound to the combo in the app's menu bar, if any."""
+        ...
+
     def title(self, pid: int) -> str:
         """The window title, without walking the tree."""
         ...
@@ -91,7 +112,11 @@ class Backend(Protocol):
 
     def perform(self, key: Hashable, action: str, text: str | None = None) -> Outcome: ...
     def press_keys(self, pid: int, combo: str) -> Outcome: ...
-    def pointer(self, pid: int, action: str, at: Point, to: Point | None = None) -> Outcome: ...
+    def pointer(self, pid: int, action: str, at: Point, target: Hashable | None = None) -> Outcome:
+        """A pointer click, only as the fallback for a control with no action of its own. With
+        `target`, what is at the point is checked before the button goes down."""
+        ...
+
     def settle(self, pid: int, timeout: float) -> Settle: ...
     def capture(self, pid: int) -> bytes:
         """The window as PNG bytes. Raises NotAvailable where there is no capture yet."""

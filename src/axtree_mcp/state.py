@@ -2,18 +2,19 @@
 and the question that brought the host app forward."""
 
 import asyncio
+import contextlib
 import secrets
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
 from axtree_mcp import replies
-from axtree_mcp.backends.base import App, Backend, Unresponsive
+from axtree_mcp.backends.base import App, Backend, Snapshot, Unresponsive
 from axtree_mcp.core import fold
-from axtree_mcp.core.diff import Unchanged, compare
+from axtree_mcp.core.diff import Unchanged, after_action, compare
 from axtree_mcp.core.menu import keep
-from axtree_mcp.core.outline import outline
+from axtree_mcp.core.outline import has_page, outline
 from axtree_mcp.core.refs import RefTable
 from axtree_mcp.core.text import wrap
 from axtree_mcp.policy import Policy
@@ -42,6 +43,11 @@ class Read:
     omitted: int
     skipped: int = 0  # not read at all: past a cap, or off-screen rows of a table
     truncated: bool = False
+    notes: list[str] = field(default_factory=list)  # lines that end the reply
+    outline: list[str] = field(default_factory=list)  # the same snapshot, rendered both ways
+    text: list[str] = field(default_factory=list)  # the whole window, to see what changed
+    page: list[str] = field(default_factory=list)  # text from the web page on, for mode text
+    kind: str = "window"  # "menu" when an open menu was read in place of the window
 
 
 class State:
@@ -55,11 +61,15 @@ class State:
         self.backend, self.policy, self.sleep = backend, policy, sleep
         self.timer: Timer = timer or LoopTimer()
         self.refs = RefTable()
-        self.last: dict[tuple[int, Mode], list[str]] = {}
+        self.last: dict[tuple[int, Mode], list[str]] = {}  # what the model has been shown
+        # the latest read of each app's window, and of its open menu, both ways
+        self.rendered: dict[tuple[int, str], tuple[list[str], list[str]]] = {}
         self._granted: set[tuple[int, float]] = set()  # processes the user allowed for this run
         self._open: set[str] = set()  # questions asked and not yet answered
         self._cancel: dict[str, Callable[[], None]] = {}
         self._brought: set[str] = set()
+        self._woken: set[int] = set()  # apps a wake was tried for
+        self._owed: list[str] = []  # said once, in the next reply that is shown
 
     # apps and reads
 
@@ -78,14 +88,39 @@ class State:
     def read(self, app: App, mode: Mode, find: str = "") -> Read:
         """Raises Unresponsive. A search looks at the whole tree, not only what is on screen."""
         snap = self.backend.read(app.pid)
-        out = outline(snap.root, self.refs, None if find else snap.frame, mode == "text", app.pid)
-        lines = out.lines
+        notes: list[str] = []
+        if not has_page(snap.root) and self.backend.chromium_based(app.pid):
+            snap, notes = self._wake(app, snap)
         if find:
-            lines = [x for x in lines if find.casefold() in x.casefold()]
-        lines = lines if find else fold.runs(lines)
-        if snap.dialog and not find:
-            lines = [f"dialog: {snap.dialog} (the window behind it is not read)", *lines]
-        return Read(app, snap.title, lines, out.omitted, snap.skipped, snap.truncated)
+            out = outline(snap.root, self.refs, None, False, app.pid)
+            hits = [x for x in out.lines if find.casefold() in x.casefold()]
+            return Read(app, snap.title, hits, out.omitted, snap.skipped, snap.truncated, notes)
+        # one snapshot, rendered both ways, so an action's reply can say what changed in either
+        o = outline(snap.root, self.refs, snap.frame, False, app.pid)
+        t = outline(snap.root, self.refs, snap.frame, True, app.pid, whole=True)
+        page = outline(snap.root, self.refs, snap.frame, True, app.pid)
+        top = []
+        if snap.menu:
+            top = [f"menu: {snap.menu} (the window behind it isn't read)"]
+        elif snap.dialog:
+            top = [f"dialog: {snap.dialog} (the window behind it is not read)"]
+        kind = "menu" if snap.menu else "window"
+        both = (top + fold.runs(o.lines), top + fold.runs(t.lines))
+        self.rendered[(app.pid, kind)] = both
+        shown = top + fold.runs(page.lines)
+        lines = shown if mode == "text" else both[0]
+        return Read(
+            app,
+            snap.title,
+            lines,
+            o.omitted,
+            snap.skipped,
+            snap.truncated,
+            notes,
+            *both,
+            shown,
+            kind,
+        )
 
     def view(self, app: App, mode: Mode, find: str = "") -> str:
         """A read as the model sees it: wrapped, and only what changed since the last read of the
@@ -102,15 +137,47 @@ class State:
             if isinstance(diff, Unchanged):
                 return replies.UNCHANGED
             lines = diff.lines
+        return self._wrap(r, lines, find=bool(find))
+
+    def _wake(self, app: App, snap: Snapshot) -> tuple[Snapshot, list[str]]:
+        """A Chromium-based app whose pages have built no tree: ask it to, once per app."""
+        if self.policy.no_browser_wake or app.pid in self._woken:
+            return snap, [replies.HINT]
+        self._woken.add(app.pid)
+        if self.backend.wake(app.pid):
+            fresh = self.backend.read(app.pid)
+            if has_page(fresh.root):
+                self._owed.append(replies.WOKE.format(app=app.name))
+                return fresh, []
+        return snap, [replies.HINT]
+
+    def bring_front(self, app: App) -> tuple[bool, str]:
+        """Bring the app forward and confirm it from the app itself. (True, "") when it was
+        already in front; (True, "Brought X to the front.") or (False, why)."""
+        if self.backend.frontmost(app.pid):
+            return True, ""
+        self.backend.activate(app.pid)
+        for _ in range(10):
+            if self.backend.frontmost(app.pid):
+                return True, f"Brought {app.name} to the front."
+            self.sleep(0.1)
+        return False, f"{app.name} did not come to the front"
+
+    def _wrap(
+        self, r: Read, lines: list[str], find: bool = False, more: str = "", counts: bool = True
+    ) -> str:
         notes = []
-        if r.omitted and not find:
+        if counts and r.omitted and not find:  # only a read says how much was left out
             notes.append(
                 f"{r.omitted} elements outside the window were left out; find searches them"
             )
-        if r.skipped:
+        if counts and r.skipped:
             why = "the read stopped at its limits; " if r.truncated else ""
             notes.append(f"{why}{r.skipped} elements were not read")
-        return wrap(lines, app.name, r.title) + "".join(f"\n({n}.)" for n in notes)
+        tail = "".join(f"\n({n}.)" for n in notes)
+        said = "".join(f"\n{n}" for n in [*self._owed, *r.notes])
+        self._owed.clear()
+        return wrap(lines, r.app.name, r.title) + (f"\n({more})" if more else "") + tail + said
 
     def title(self, app: App) -> str:
         return self.backend.title(app.pid)
@@ -145,18 +212,38 @@ class State:
         return wrap(chosen[:SELECTION_LIMIT].splitlines(), app.name, f"selection{cut}")
 
     def baseline(self, app: App) -> None:
-        """Remember the window as it is before an action, so the reply can show what changed."""
-        if (app.pid, "outline") not in self.last:
-            self.view(app, "outline")
+        """Remember the window as it is before an action, so the reply can show what changed.
+        The model is not shown this read, so what it has seen stays as it was."""
+        if (app.pid, "window") not in self.rendered:
+            with contextlib.suppress(Unresponsive):
+                self.read(app, "outline")
 
     def changes(self, app: App) -> str:
-        """After an action: wait for the app to settle, read again, give only the changed lines."""
+        """After an action: wait for the app to settle, read once, and say what changed: the
+        outline lines, or when only text changed, the text lines (at most 12). When nothing
+        changed, look once more after a pause: some apps send no change notices."""
+        prior = {k: v for k, v in self.rendered.items() if k[0] == app.pid}
         self.backend.settle(app.pid, 2.0)
-        out = self.view(app, "outline")
-        if out == replies.UNCHANGED:  # some apps send no change notices: look once more, later
-            self.sleep(0.25)
-            out = self.view(app, "outline")
-        return "No visible change." if out == replies.UNCHANGED else out
+        for look in range(2):
+            if look:
+                self.sleep(0.25)
+            try:
+                r = self.read(app, "outline")
+            except Unresponsive:
+                return replies.unresponsive(app.name)
+            before_o, before_t = prior.get((app.pid, r.kind), (None, None))
+            if after := after_action(before_o, r.outline, before_t, r.text):
+                break
+        else:
+            if self.backend.frontmost(app.pid):
+                return "No visible change."
+            return replies.BEHIND.format(app=app.name)
+        if not after.text:
+            self.last[(app.pid, "outline")] = r.outline
+        elif not after.more:
+            self.last[(app.pid, "text")] = r.page
+        more = f"{after.more} more changed lines; read with mode text" if after.more else ""
+        return self._wrap(r, after.lines, more=more, counts=False)
 
     # the question and the host app
 

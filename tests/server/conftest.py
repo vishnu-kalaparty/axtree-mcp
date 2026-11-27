@@ -52,6 +52,7 @@ def mail_root() -> Element:
         Role.WINDOW,
         children=[
             Element(Role.HEADING, "New message"),
+            Element(Role.TEXT, "", value="Saved: 0", key="status"),
             field_("To", "to", value="ann@example.com"),
             field_("Body", "body", states=frozenset({"multiline"})),
             field_("Subject", "subject"),
