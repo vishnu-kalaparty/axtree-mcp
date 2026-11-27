@@ -1,0 +1,7 @@
+[button e1] Back
+# Guide
+[link e2] Install
+[link e3] Read more
+[button e4] Download
+[option e5] Alpha
+[option e6] Beta

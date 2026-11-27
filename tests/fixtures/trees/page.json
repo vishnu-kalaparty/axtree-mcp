@@ -1,0 +1,22 @@
+{
+  "role": "window", "name": "Docs", "frame": [0, 0, 800, 600],
+  "children": [
+    {"role": "group", "frame": [0, 0, 800, 40], "children": [
+      {"role": "button", "name": "Back", "frame": [0, 0, 40, 40], "actions": ["press"]}
+    ]},
+    {"role": "web", "frame": [0, 40, 800, 5000], "children": [
+      {"role": "heading", "name": "Guide", "frame": [0, 50, 200, 30]},
+      {"role": "link", "name": "Install", "frame": [0, 3000, 80, 20], "actions": ["press"]},
+      {"role": "link", "frame": [0, 3100, 80, 20], "actions": ["press"], "children": [
+        {"role": "text", "value": "Read more"}
+      ]},
+      {"role": "button", "name": "Download", "frame": [0, 3200, 80, 20], "actions": ["press"]},
+      {"role": "list", "frame": [0, 3300, 200, 60], "children": [
+        {"role": "text", "value": "Alpha", "selectable": true},
+        {"role": "text", "value": "Beta", "selectable": true}
+      ]},
+      {"role": "text", "value": "Plain paragraph."}
+    ]},
+    {"role": "button", "name": "Below the window", "frame": [0, 2000, 80, 20]}
+  ]
+}

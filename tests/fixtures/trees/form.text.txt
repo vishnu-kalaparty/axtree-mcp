@@ -1,0 +1,11 @@
+# Export options
+[field e1 Name] Report
+[button e2] Format: PDF
+[button e3] Include comments (on)
+[button e4] Flatten (off)
+[slider e5 Quality] 80
+[button e6] Reset (disabled)
+[button e7] Cancel
+[button e8] Send
+Choose a format
+[secure field] Password (not read; the user types it)

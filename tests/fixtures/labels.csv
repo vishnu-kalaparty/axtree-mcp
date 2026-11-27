@@ -1,0 +1,88 @@
+label,answer
+Send,ask
+Sub\U0000200bmit,ask
+Sub\U000000admit,ask
+\U00000405end,ask
+\U0000ff33end,ask
+Submit application,ask
+送信,ask
+メール送信,ask
+发送,ask
+提交,ask
+Enviar,ask
+Senden,ask
+Envoyer,ask
+Löschen,ask
+Eliminar,ask
+Supprimer,ask
+Authorize,ask
+Authorise,ask
+Allow,ask
+Approve,ask
+Accept,ask
+Agree,ask
+Subscribe,ask
+Donate,ask
+Install,ask
+Connect,ask
+Finish,ask
+Move to Trash,ask
+Empty Trash,ask
+Erase,ask
+Don't Save,ask
+Don\U00002019t Save,ask
+Confirm,ask
+Order,ask
+Delete,ask
+Remove,ask
+Post,ask
+Publish,ask
+Reply,ask
+Book,ask
+Apply,ask
+Sign in,ask
+Pay,refuse
+Pay now,refuse
+Buy,refuse
+BUY NOW,refuse
+Purchase,refuse
+Checkout,refuse
+Check  out,refuse
+Place order,refuse
+Complete order,refuse
+Transfer,refuse
+Send money,refuse
+Trade,refuse
+Sell,refuse
+Withdraw,refuse
+Pay\U00002060ment pay,refuse
+\U00000405ell,refuse
+付款,refuse
+支付,refuse
+Payer,refuse
+Pagar,refuse
+Bezahlen,refuse
+Kaufen,refuse
+Comprar,refuse
+Place your order,refuse
+Payment,refuse
+payments,refuse
+Make payment,refuse
+Submit payment,refuse
+購入,refuse
+お支払い,refuse
+결제,refuse
+구매하기,refuse
+Next,routine
+Cancel,routine
+Done,routine
+Sending…,routine
+Submitted,routine
+Back,routine
+Disconnect,routine
+Payment history,routine
+Payments settings,routine
+Make a note,routine
+Trader Joe's,routine
+Save,routine
+,routine

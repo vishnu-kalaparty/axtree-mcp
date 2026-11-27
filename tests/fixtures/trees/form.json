@@ -1,0 +1,19 @@
+{
+  "role": "window", "name": "Export", "frame": [0, 0, 400, 300],
+  "children": [
+    {"role": "heading", "name": "Export options"},
+    {"role": "field", "name": "Name", "value": "Report", "actions": ["set_value"]},
+    {"role": "popup", "name": "Format", "value": "PDF", "actions": ["press"]},
+    {"role": "checkbox", "name": "Include comments", "states": ["on"], "actions": ["press"]},
+    {"role": "checkbox", "name": "Flatten", "states": ["off"], "actions": ["press"]},
+    {"role": "slider", "name": "Quality", "value": "80"},
+    {"role": "group", "name": "Advanced", "children": [
+      {"role": "button", "name": "Reset", "states": ["disabled"]}
+    ]},
+    {"role": "button", "name": "Cancel", "actions": ["press"]},
+    {"role": "button", "name": "Send", "actions": ["press"]},
+    {"role": "text", "value": "Choose a format"},
+    {"role": "field", "name": "Password", "states": ["secure"]},
+    {"role": "button", "name": "Scrolled away", "frame": [0, 900, 50, 20]}
+  ]
+}

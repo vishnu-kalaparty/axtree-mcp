@@ -1,0 +1,172 @@
+import itertools
+
+import pytest
+
+from screen_mcp.core.model import Element
+from screen_mcp.core.outline import outline
+from screen_mcp.core.refs import RefTable
+from screen_mcp.core.roles import Role
+from support import FIXTURES, load_tree
+
+_keys = itertools.count(1)
+
+
+def el(role: Role, name: str = "", *children: Element, **kw) -> Element:
+    kw.setdefault("key", next(_keys))
+    return Element(role, name, children=list(children), **kw)
+
+
+def lines(*top: Element, text: bool = False, window=None) -> list[str]:
+    return outline(el(Role.WINDOW, "", *top), RefTable(), window, text).lines
+
+
+def expected(name: str) -> list[str]:
+    return (FIXTURES / "trees" / name).read_text(encoding="utf-8").splitlines()
+
+
+@pytest.mark.parametrize(
+    ("tree", "text", "file"),
+    [
+        ("form", False, "form.outline.txt"),
+        ("form", True, "form.text.txt"),
+        ("page", False, "page.outline.txt"),
+    ],
+)
+def test_saved_trees_become_the_expected_lines(tree: str, text: bool, file: str):
+    root = load_tree(tree)
+    assert outline(root, RefTable(), root.frame, text).lines == expected(file)
+
+
+def test_what_was_left_out_is_counted_and_a_secure_field_is_flagged():
+    form = load_tree("form")
+    assert outline(form, RefTable(), form.frame).omitted == 1
+    assert outline(form, RefTable(), form.frame).has_secure_field
+    page = load_tree("page")
+    assert outline(page, RefTable(), page.frame).omitted == 1  # web content is kept whole
+    assert not outline(page, RefTable(), page.frame).has_secure_field
+
+
+def test_no_window_frame_prunes_nothing():
+    off = el(Role.BUTTON, "Far", frame=(0, 9000, 10, 10))
+    assert lines(off) == ["[button e1] Far"]
+    assert lines(off, window=(0, 0, 100, 100)) == []
+
+
+def test_a_native_subtree_off_screen_counts_every_element():
+    box = el(Role.GROUP, "", el(Role.BUTTON, "a"), el(Role.BUTTON, "b"), frame=(0, 900, 5, 5))
+    result = outline(el(Role.WINDOW, "", box), RefTable(), (0, 0, 100, 100))
+    assert result.lines == [] and result.omitted == 3
+
+
+def test_an_element_that_touches_the_window_edge_only_is_off_screen():
+    edge = el(Role.BUTTON, "Edge", frame=(100, 0, 10, 10))
+    assert lines(edge, window=(0, 0, 100, 100)) == []
+
+
+def test_button_kinds_and_states():
+    on = el(Role.CHECKBOX, "Wrap", states=frozenset({"on", "focused"}))
+    tab = el(Role.TAB, "General", states=frozenset({"selected", "expanded", "disabled"}))
+    mixed = el(Role.CHECKBOX, "All", states=frozenset({"mixed"}))
+    radio = el(Role.RADIO, "Small", states=frozenset({"off"}))
+    tri = el(Role.DISCLOSURE, "Details", states=frozenset({"expanded"}))
+    assert lines(on, tab, mixed, radio, tri) == [
+        "[button e1] Wrap (on)",
+        "[button e2] General (selected, expanded, disabled)",
+        "[button e3] All (mixed)",
+        "[button e4] Small (off)",
+        "[button e5] Details (expanded)",
+    ]
+
+
+def test_a_popup_shows_its_choice_unless_it_repeats_the_label():
+    assert lines(el(Role.POPUP, "Format", value="PDF"), el(Role.POPUP, "PDF", value="PDF")) == [
+        "[button e1] Format: PDF",
+        "[button e2] PDF",
+    ]
+
+
+def test_a_button_takes_its_text_from_inside():
+    assert lines(el(Role.BUTTON, "", el(Role.TEXT, "", value="Go"))) == ["[button e1] Go"]
+    assert lines(el(Role.BUTTON, "")) == []
+
+
+def test_field_value_is_cut_at_80_in_an_outline_and_600_as_text():
+    field = el(Role.FIELD, "Body", value="v" * 700)
+    assert lines(field) == ["[field e1 Body] " + "v" * 80]
+    assert lines(field, text=True) == ["[field e1 Body] " + "v" * 600]
+
+
+def test_a_field_with_no_label_or_value():
+    assert lines(el(Role.FIELD)) == ["[field e1]"]
+    assert lines(el(Role.FIELD, states=frozenset({"disabled"}))) == ["[field e1] (disabled)"]
+
+
+def test_slider_item_group_image_option():
+    rows = el(Role.LIST, "", el(Role.TEXT, "", value="Pick me", selectable=True))
+    assert lines(
+        el(Role.SLIDER, "Volume", value="3"),
+        el(Role.ROW, "", el(Role.TEXT, "", value="Row text"), states=frozenset({"selected"})),
+        el(Role.GROUP, "Card"),
+        el(Role.IMAGE, "Logo"),
+        rows,
+    ) == [
+        "[slider e1 Volume] 3",
+        "[item e2] Row text (selected)",
+        "[group e3] Card",
+        "[image e4] Logo",
+        "[option e5] Pick me",
+    ]
+
+
+def test_text_mode_drops_groups_images_items_and_adds_plain_lines():
+    assert lines(
+        el(Role.GROUP, "Card"),
+        el(Role.IMAGE, "Logo"),
+        el(Role.TEXT, "", value="Hello"),
+        el(Role.TEXT, "A label"),
+        el(Role.ROW, "", el(Role.CELL, "", value="Cell A"), value="Row value"),
+        text=True,
+    ) == ["Hello", "A label", "Row value", "Cell A"]
+
+
+def test_static_text_is_not_an_outline_line():
+    assert lines(el(Role.TEXT, "", value="Hello")) == []
+
+
+def test_a_static_text_outside_a_list_is_never_an_option():
+    assert lines(el(Role.TEXT, "", value="Maybe", selectable=True)) == []
+
+
+def test_a_secure_field_is_never_read_and_gets_no_name():
+    pw = el(Role.FIELD, "Password", value="hunter2", states=frozenset({"secure"}))
+    refs = RefTable()
+    result = outline(el(Role.WINDOW, "", pw, el(Role.BUTTON, "Next")), refs)
+    assert result.lines == [
+        "[secure field] Password (not read; the user types it)",
+        "[button e1] Next",
+    ]
+    assert result.has_secure_field and "hunter2" not in "".join(result.lines)
+
+
+def test_an_element_without_a_key_has_no_name():
+    assert lines(el(Role.BUTTON, "Save", key=None)) == ["[button] Save"]
+
+
+def test_consecutive_identical_lines_collapse():
+    assert lines(el(Role.HEADING, "A"), el(Role.HEADING, "A"), el(Role.HEADING, "B")) == [
+        "# A",
+        "# B",
+    ]
+
+
+def test_every_line_is_sanitized():
+    name = 'a\nb "<c>" d\U0000200be'
+    assert lines(el(Role.HEADING, name)) == ["# a b '\U00002039c\U0000203a' de"]
+
+
+def test_names_are_the_same_in_every_read():
+    refs = RefTable()
+    root = el(Role.WINDOW, "", el(Role.BUTTON, "A"), el(Role.LINK, "B"), el(Role.GROUP, "G"))
+    first = outline(root, refs).lines
+    assert outline(root, refs, text=True).lines == ["[button e1] A", "[link e2] B"]
+    assert outline(root, refs).lines == first == ["[button e1] A", "[link e2] B", "[group e3] G"]
