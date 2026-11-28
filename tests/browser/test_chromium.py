@@ -184,3 +184,32 @@ async def test_without_the_flag_the_first_read_wakes_the_page_and_close_puts_it_
         b.send_behind()
     assert ax.flag(ax.attr(app, "AXEnhancedUserInterface")) in (before, False, None)
     assert not until(lambda: built(b), 1.5)  # put back: the page's tree goes away again
+
+
+async def test_a_press_after_typing_into_the_page_asks_that_text_was_typed(browser: Browser):
+    """H6 on a real page: the question's reason is the typed text, not the button's label."""
+    asked: list[str] = []
+
+    async def decline(_ctx, params: ElicitRequestFormParams) -> ElicitResult:
+        asked.append(params.message)
+        return ElicitResult(action="decline")
+
+    async def call(c: Client, tool: str, **args) -> str:
+        r = await c.call_tool(tool, args)
+        return "\n".join(b.text for b in r.content if hasattr(b, "text"))  # type: ignore[union-attr]
+
+    server = build(Only(browser.pid), Policy(), sleep=time.sleep)
+    try:
+        async with Client(server, elicitation_callback=decline) as c:  # type: ignore[arg-type]
+            out = await call(c, "ax_read", mode="outline", app="Instance")
+            field = re.search(r"\[field (e\d+) Web name\]", out)
+            go = re.search(r"\[button (e\d+)\] Continue", out)
+            assert field and go
+            typed = await call(c, "ax_act", ref=field[1], action="type", text="hello")
+            assert typed.startswith("1. Done: type into Web name.")
+            pressed = await call(c, "ax_act", ref=go[1], action="press")
+    finally:
+        browser.send_behind()
+    assert pressed == "1. Not done: the user declined."
+    assert len(asked) == 1 and asked[0].startswith("Press “Continue”?")
+    assert asked[0].endswith("Asked because text was typed into this page and this may submit it.")

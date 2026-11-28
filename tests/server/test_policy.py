@@ -15,13 +15,13 @@ async def names(w) -> set[str]:
 
 
 async def test_read_only_registers_two_tools():
-    assert await names(world(Policy(read_only=True))) == {"ax_read", "ax_capture"}
+    assert await names(world(Policy(read_only=True))) == {"ax_read", "ax_capture", "ax_show"}
 
 
 async def test_no_capture_removes_the_capture_tool():
     got = await names(world(Policy(no_capture=True)))
     assert "ax_capture" not in got and len(got) == 4
-    assert await names(world(Policy(read_only=True, no_capture=True))) == {"ax_read"}
+    assert await names(world(Policy(read_only=True, no_capture=True))) == {"ax_read", "ax_show"}
 
 
 async def test_a_private_app_gives_its_name_and_nothing_else():

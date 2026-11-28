@@ -55,7 +55,7 @@
       }
     },
     "ax_act": {
-      "description": "Act on elements by the names a read gave them (e12). Give ref and action, or steps\n        (at most 12, run in order; they stop at the first failure).\n\n        action: press, type (text), focus, set_value (text), scroll_to, right_click, double_click.\n        A newline is typed only into a multi-line field; use ax_key for Return.\n\n        Dragging and hovering are left to the user: use show to point at the element and say what\n        to do. Typing in a browser, and a double click by pointer, bring the app to the front.\n        Every step says Done, Not sent, May have been sent, Refused or Not done. After \"May have\n        been sent\" read again before any retry: the server never repeats a press. The reply ends\n        with the lines that changed. Controls that pay or trade are refused. Controls that send,\n        submit, delete or install ask the user first, and nothing happens if the user says no.",
+      "description": "Act on elements by the names a read gave them (e12). Give ref and action, or steps\n        (at most 12, run in order; they stop at the first failure).\n\n        action: press, type (text), focus, set_value (text), scroll_to, right_click, double_click,\n        show. A newline is typed only into a multi-line field; use ax_key for Return.\n\n        show rings the element on screen for about 3 seconds and sends no input. Dragging and\n        hovering are left to the user: use show to point at the element and say what to do.\n        Typing in a browser, and a double click by pointer, bring the app to the front.\n        Every step says Done, Not sent, May have been sent, Refused or Not done. After \"May have\n        been sent\" read again before any retry: the server never repeats a press. The reply ends\n        with the lines that changed. Controls that pay or trade are refused. Controls that send,\n        submit, delete or install ask the user first, and nothing happens if the user says no.",
       "input_schema": {
         "type": "object",
         "$defs": {
@@ -74,7 +74,8 @@
                   "set_value",
                   "scroll_to",
                   "right_click",
-                  "double_click"
+                  "double_click",
+                  "show"
                 ],
                 "title": "Action",
                 "type": "string"
@@ -124,7 +125,8 @@
                   "set_value",
                   "scroll_to",
                   "right_click",
-                  "double_click"
+                  "double_click",
+                  "show"
                 ],
                 "type": "string"
               },

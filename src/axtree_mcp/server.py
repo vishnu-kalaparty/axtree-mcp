@@ -10,7 +10,7 @@ from axtree_mcp import __version__
 from axtree_mcp.backends.base import Backend
 from axtree_mcp.policy import Policy
 from axtree_mcp.state import State, Timer
-from axtree_mcp.tools import act, capture, key, open, read
+from axtree_mcp.tools import act, capture, key, open, read, show
 
 INSTRUCTIONS = (
     "Read first: outline to act, text for content, find for words you know. Act by element "
@@ -31,6 +31,8 @@ def build(
     st = State(backend, policy, timer, sleep)
     mcp = MCPServer("axtree-mcp", version=__version__, instructions=INSTRUCTIONS)
     read.register(mcp, st)
+    if policy.read_only:  # ax_act is absent, so pointing at an element is a tool of its own
+        show.register(mcp, st)
     if not policy.read_only:
         act.register(mcp, st)
         key.register(mcp, st)

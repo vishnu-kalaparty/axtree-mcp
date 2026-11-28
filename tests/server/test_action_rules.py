@@ -33,7 +33,7 @@ async def test_dragging_and_hovering_are_not_actions():
             assert r.is_error, action
         tools = {t.name: t for t in (await c.list_tools()).tools}
     assert tools["ax_act"].input_schema["properties"]["action"]["anyOf"][0]["enum"] == [
-        "press", "type", "focus", "set_value", "scroll_to", "right_click", "double_click",
+        "press", "type", "focus", "set_value", "scroll_to", "right_click", "double_click", "show",
     ]  # fmt: skip
     assert "left to the user" in (tools["ax_act"].description or "")
 

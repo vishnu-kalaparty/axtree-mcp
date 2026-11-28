@@ -23,6 +23,8 @@ BEHIND = (
     "Read again, or bring it forward with ax_open."
 )
 TYPED = "text was typed into this page and this may submit it"
+RINGED = "It is ringed on screen."
+NOT_RINGED = "The ring could not be drawn."
 UNCHANGED = "unchanged"
 
 

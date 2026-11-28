@@ -21,7 +21,7 @@ from axtree_mcp.core.text import app_text
 from axtree_mcp.state import State
 
 Action = Literal[
-    "press", "type", "focus", "set_value", "scroll_to", "right_click", "double_click",
+    "press", "type", "focus", "set_value", "scroll_to", "right_click", "double_click", "show",
 ]  # fmt: skip
 VERBS = {"press": "Press", "double_click": "Double-click", "set_value": "Change"}
 MAX_TEXT = 4000
@@ -73,13 +73,19 @@ def prepare(st: State, step: Step) -> Plan | str:
     app = st.app(ref.pid)
     if app is None:
         return f"{step.ref} belongs to an app that is no longer running. Call ax_read first."
-    if why := st.policy.block(app, acting=True):
+    if why := st.policy.block(app, acting=step.action != "show"):
         return replies.refused(why)
     live = st.backend.alive(ref.key)
     if live is None:
         return replies.gone(st.refs.label(step.ref), step.ref)
+    if step.action == "show":  # a ring and nothing else: never rated, never asked about
+        if live.frame is None:
+            return replies.not_sent("the element has no position to ring")
+        return Plan(step, ref, app, live, label_of(live), False, "")
     if is_secret(live) and step.action in ("type", "set_value"):
-        return replies.refused("this is a password field, and the user types it")
+        return replies.refused("this is a password field, and the user types it") + st.ringed(
+            live.frame
+        )
     texts = texts_of(live)
     if step.action == "type" and live.role is not Role.FIELD:
         return replies.not_sent("type goes only into a text field; this is not one")
@@ -107,7 +113,7 @@ def prepare(st: State, step: Step) -> Plan | str:
     rated = step.action in VERBS and not (step.action == "set_value" and live.role is Role.FIELD)
     verdict = _verdict(st, step, live, texts) if rated else safety.Routine()
     if isinstance(verdict, safety.Refuse):
-        return replies.refused_money(label)
+        return replies.refused_money(label) + st.ringed(live.frame)
     # after text was typed in a page, a press that does not dismiss may submit it
     typed = (
         step.action in ("press", "double_click")
@@ -160,6 +166,9 @@ def perform(st: State, plan: Plan) -> Outcome:
     """Bring the app forward when the action needs it: keys sent to a browser page, or the pointer
     as a last resort. Actions through the element's own actions never change the front app."""
     s, pid = plan.step, plan.app.pid
+    if s.action == "show":
+        ringed = st.ring(plan.live.frame)
+        return Outcome(Status.SENT, replies.RINGED if ringed else replies.NOT_RINGED)
     if s.action == "double_click":  # its own open action first; the pointer only without one
         out = st.backend.perform(plan.ref.key, "double_click")
         return _click(st, plan) if (out.status, out.detail) == (Status.NOT_SENT, NO_OPEN) else out
@@ -201,11 +210,12 @@ def register(mcp: MCPServer, st: State) -> None:
         """Act on elements by the names a read gave them (e12). Give ref and action, or steps
         (at most 12, run in order; they stop at the first failure).
 
-        action: press, type (text), focus, set_value (text), scroll_to, right_click, double_click.
-        A newline is typed only into a multi-line field; use ax_key for Return.
+        action: press, type (text), focus, set_value (text), scroll_to, right_click, double_click,
+        show. A newline is typed only into a multi-line field; use ax_key for Return.
 
-        Dragging and hovering are left to the user: use show to point at the element and say what
-        to do. Typing in a browser, and a double click by pointer, bring the app to the front.
+        show rings the element on screen for about 3 seconds and sends no input. Dragging and
+        hovering are left to the user: use show to point at the element and say what to do.
+        Typing in a browser, and a double click by pointer, bring the app to the front.
         Every step says Done, Not sent, May have been sent, Refused or Not done. After "May have
         been sent" read again before any retry: the server never repeats a press. The reply ends
         with the lines that changed. Controls that pay or trade are refused. Controls that send,
@@ -239,11 +249,16 @@ def register(mcp: MCPServer, st: State) -> None:
                 if plan.typed:  # the question was asked, whatever the answer
                     st.clear_typed(plan.app)
                 if isinstance(verdict, str):
+                    if "cannot show the question" in verdict:  # a step for the user: ring it
+                        verdict += st.ringed(plan.live.frame)
                     lines.append(f"{n}. {verdict}")
                     break
                 resume = None
-            st.baseline(plan.app)
-            out, pid = perform(st, plan), plan.app.pid
+            shows = plan.step.action == "show"
+            if not shows:
+                st.baseline(plan.app)
+            out = perform(st, plan)
+            pid = pid if shows else plan.app.pid
             if _typed_into_a_page(plan, out):
                 st.mark_typed(plan.app)
             if out.status is Status.SENT:
@@ -257,7 +272,7 @@ def register(mcp: MCPServer, st: State) -> None:
                 break
             i += 1
         app = st.app(pid) if pid is not None else None
-        sent = any("Done:" in x or "May have" in x for x in lines)
+        sent = any(("Done:" in x and "Done: show " not in x) or "May have" in x for x in lines)
         return "\n".join(lines + ([st.changes(app)] if app and sent else []))
 
 

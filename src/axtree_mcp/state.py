@@ -14,6 +14,7 @@ from axtree_mcp.backends.base import App, Backend, Snapshot, Unresponsive
 from axtree_mcp.core import fold
 from axtree_mcp.core.diff import Unchanged, after_action, compare
 from axtree_mcp.core.menu import keep
+from axtree_mcp.core.model import Frame
 from axtree_mcp.core.outline import has_page, outline
 from axtree_mcp.core.refs import RefTable
 from axtree_mcp.core.text import wrap
@@ -197,6 +198,19 @@ class State:
 
     def clear_typed(self, app: App) -> None:
         self._typed.pop(app.pid, None)
+
+    def ring(self, frame: Frame | None, seconds: float = 3.0) -> bool:
+        """Ring a frame on screen. A helper that cannot start never fails the action."""
+        if frame is None:
+            return False
+        try:
+            return self.backend.highlight(frame, seconds)
+        except Exception:  # noqa: BLE001 - the ring is a courtesy
+            return False
+
+    def ringed(self, frame: Frame | None) -> str:
+        """The sentence that ends a reply which hands a step to the user, when the ring is drawn."""
+        return f" {replies.RINGED}" if self.ring(frame) else ""
 
     def grant(self, app: App) -> None:
         """The user allowed asks in this process. A new process of the same app is not allowed."""

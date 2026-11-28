@@ -55,6 +55,8 @@ class FakeScreen:
         self.cannot_wake: set[int] = set()
         self.stuck: set[int] = set()  # activate does nothing for these
         self.woken: list[int] = []
+        self.highlights: list[tuple[Frame, float]] = []  # the rings drawn
+        self.highlight_ok = True  # False: the helper cannot start
         self.installed: dict[str, App] = {}  # apps that are installed but not running
         self.covered: set[Hashable] = set()  # elements with an overlay on top of them
         self.open_menus: dict[int, tuple[str, Element]] = {}  # a menu open in an app: title, items
@@ -224,6 +226,11 @@ class FakeScreen:
             return None
         running = next((a for a in self.apps() if a.name == name), None)
         return running or self.installed.get(name)
+
+    def highlight(self, frame: Frame, seconds: float) -> bool:
+        if self.highlight_ok:
+            self.highlights.append((frame, seconds))
+        return self.highlight_ok
 
     def frontmost(self, pid: int) -> bool:
         return self.front_pid == pid

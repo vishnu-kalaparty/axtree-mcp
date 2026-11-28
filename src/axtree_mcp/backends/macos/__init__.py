@@ -17,13 +17,14 @@ from axtree_mcp.backends.macos import (
     apps,
     ax,
     capture,
+    highlight,
     input,
     observer,
     permission,
     reader,
 )
 from axtree_mcp.backends.macos.wake import Waker
-from axtree_mcp.core.model import Element
+from axtree_mcp.core.model import Element, Frame
 from axtree_mcp.core.outline import has_page
 
 
@@ -58,7 +59,14 @@ class MacBackend:
         return reader.shortcut_title(pid, combo)
 
     def find_app(self, name: str) -> App | None:
-        return apps.find_app(name)
+        """A running app (as this backend lists them), else an installed one; nothing launches."""
+        if not name or "/" in name or "\\" in name or ".." in name:
+            return None
+        running = next((a for a in self.apps() if a.name.lower() == name.lower()), None)
+        return running or apps.find_app(name)
+
+    def highlight(self, frame: Frame, seconds: float) -> bool:
+        return highlight.start(frame, seconds) is not None
 
     def frontmost(self, pid: int) -> bool:
         return apps.is_frontmost(pid)

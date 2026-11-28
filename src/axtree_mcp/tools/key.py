@@ -100,7 +100,9 @@ def register(mcp: MCPServer, st: State) -> None:
             return replies.refused("this is a password field, and the user types it")
         judged = judge(st, app, combo, focused)
         if isinstance(judged.verdict, safety.Refuse):
-            return replies.refused_money(judged.shown)
+            return replies.refused_money(judged.shown) + st.ringed(
+                focused.frame if focused else None
+            )
         reason = judged.verdict.reason if isinstance(judged.verdict, safety.Ask) else None
         if st.policy.confirm == "all":
             reason = reason or "every action is confirmed"
@@ -133,6 +135,8 @@ def register(mcp: MCPServer, st: State) -> None:
             if typed:
                 st.clear_typed(app)
             if isinstance(verdict, str):
+                if "cannot show the question" in verdict:  # a step for the user: ring the focus
+                    verdict += st.ringed(focused.frame if focused else None)
                 return verdict
         return finish(st, app, combo)
 

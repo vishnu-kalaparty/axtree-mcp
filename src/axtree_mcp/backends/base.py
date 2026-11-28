@@ -103,6 +103,11 @@ class Backend(Protocol):
         none, or when `name` is not a bare name (a path, "..")."""
         ...
 
+    def highlight(self, frame: Frame, seconds: float) -> bool:
+        """Draw a ring around a screen frame for a few seconds, with no input and no focus change.
+        False when it could not be drawn."""
+        ...
+
     def title(self, pid: int) -> str:
         """The window title, without walking the tree."""
         ...

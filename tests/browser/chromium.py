@@ -21,6 +21,7 @@ PAGE = """<!doctype html><html><head><title>Guide page</title></head><body>
 <input id="who" type="text" aria-label="Web name" placeholder="Web name">
 <button onclick="bump()">Send</button>
 <button>Pay now</button>
+<button>Continue</button>
 <p id="c">Sent: 0</p>
 <table>__ROWS__</table>
 <script>
