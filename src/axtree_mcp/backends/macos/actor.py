@@ -6,6 +6,7 @@ from typing import Any
 
 from axtree_mcp.backends.base import NO_OPEN, Outcome, Status
 from axtree_mcp.backends.macos import apps, ax, input, reader
+from axtree_mcp.core.outline import is_secret
 
 ROWS = {"AXRow", "AXCell", "AXOutlineRow"}
 
@@ -20,14 +21,7 @@ def outcome(code: int, what: str) -> Outcome:
 
 
 def _in_web(el: Any) -> bool:
-    cur = el
-    for _ in range(40):
-        if ax.text(ax.attr(cur, "AXRole")) == "AXWebArea":
-            return True
-        cur = ax.attr(cur, "AXParent")
-        if isinstance(cur, ax.Failed | ax.Absent):
-            return False
-    return False
+    return reader.in_web(el)
 
 
 def _centre(el: Any) -> tuple[float, float] | None:
@@ -85,7 +79,27 @@ def _read_back(el: Any, wanted: str, wait: float = 0.5, web: bool = False) -> Ou
         time.sleep(0.05)
 
 
+def _secret(el: Any) -> bool:
+    live = reader.element_now(el)
+    return live is None or is_secret(live)
+
+
+def _focus_problem(el: Any, pid: int) -> str | None:
+    """Why keys must not be sent: the element did not take focus. Keys go to the process, and
+    to whatever has focus in it, so the focused element must be the target and not a secret."""
+    end = time.monotonic() + 0.3
+    while True:
+        focused = ax.attr(ax.app_element(pid), "AXFocusedUIElement")
+        if not isinstance(focused, ax.Failed | ax.Absent) and ax.Key(focused) == ax.Key(el):
+            return None
+        if time.monotonic() >= end:
+            return "the field did not take focus, so no keys were sent"
+        time.sleep(0.05)
+
+
 def _type(el: Any, text: str) -> Outcome:
+    if _secret(el):
+        return Outcome(Status.NOT_SENT, "this is a password field, and the user types it")
     ax.set_attr(el, "AXFocused", True)
     pid = ax.pid_of(el)
     if pid is None:
@@ -96,16 +110,22 @@ def _type(el: Any, text: str) -> Outcome:
             return _read_back(el, text)
         if code not in ax.NOT_DONE:  # it may have worked: typing again could double it
             return outcome(code, "typing")
+    if why := _focus_problem(el, pid):
+        return Outcome(Status.NOT_SENT, why)
     input.type_text(pid, text)  # a page, or a field that refuses the write: key events
     return _read_back(el, text, web=_in_web(el))
 
 
 def _set_value(el: Any, text: str) -> Outcome:
+    if _secret(el):
+        return Outcome(Status.NOT_SENT, "this is a password field, and the user types it")
     if not ax.settable(el, "AXValue"):
         return Outcome(Status.NOT_SENT, "the value of this element cannot be set")
     pid = ax.pid_of(el)
     if _in_web(el) and pid is not None:  # a field in a page: select all, then type
         ax.set_attr(el, "AXFocused", True)
+        if why := _focus_problem(el, pid):
+            return Outcome(Status.NOT_SENT, why)
         input.press(pid, "cmd+a")
         input.type_text(pid, text)
         return _read_back(el, text)

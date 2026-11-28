@@ -32,6 +32,14 @@ def register(mcp: MCPServer, st: State) -> None:
             verdict = await gate(ctx, st, q, resume, {}, [target], lambda: None)
             if isinstance(verdict, InputRequiredResult | str):
                 return verdict
+        if not address:  # a bare name, found among the apps, and allowed, before anything launches
+            if "/" in target or "\\" in target or ".." in target:
+                return replies.not_sent("only the bare name of an app can be opened")
+            found = st.backend.find_app(target)
+            if found is None:
+                return replies.not_sent(f"no app called {target} was found")
+            if why := st.policy.block(found, acting=False):
+                return replies.refused(why)
         out = st.backend.open(target)
         if out.status is Status.NOT_SENT:
             return replies.not_sent(out.detail)

@@ -2,6 +2,7 @@
 """Running apps, the one in front, the one that launched this process, and bringing one forward."""
 
 import os
+import plistlib
 import subprocess
 from pathlib import Path
 
@@ -94,6 +95,39 @@ APP_FOLDERS = (
 )
 
 
+def _installed(name: str) -> tuple[Path, str] | None:
+    """The app's folder and bundle id, if its bare name matches an entry in an application folder.
+    The match is against a listing, so no path the model wrote is ever built into a location."""
+    if not name or "/" in name or "\\" in name or ".." in name:
+        return None
+    wanted = f"{name}.app".casefold()
+    for folder in APP_FOLDERS:
+        try:
+            entries = os.listdir(folder)
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.casefold() == wanted:
+                path = Path(folder) / entry
+                try:
+                    info = plistlib.loads((path / "Contents" / "Info.plist").read_bytes())
+                except (OSError, plistlib.InvalidFileException, ValueError):
+                    info = {}
+                return path, str(info.get("CFBundleIdentifier", ""))
+    return None
+
+
+def find_app(name: str) -> App | None:
+    """A running or installed app by its bare name. Nothing is launched."""
+    if not name or "/" in name or "\\" in name or ".." in name:
+        return None
+    running_now = next((a for a in running() if a.name.lower() == name.lower()), None)
+    if running_now is not None:
+        return running_now
+    found = _installed(name)
+    return App(0, name, found[1]) if found else None
+
+
 def open_target(target: str) -> str | None:
     """Open an address or an app by name. None when it was sent, else the reason it was not."""
     workspace = NSWorkspace.sharedWorkspace()
@@ -106,12 +140,10 @@ def open_target(target: str) -> str | None:
     if running_now is not None:
         activate(running_now.pid)
         return None
-    path = next(
-        (Path(f) / f"{target}.app" for f in APP_FOLDERS if (Path(f) / f"{target}.app").exists()),
-        None,
-    )
-    if path is None:
+    found = _installed(target)
+    if found is None:
         return f"no app called {target} was found"
+    path = found[0]
     config = AppKit.NSWorkspaceOpenConfiguration.configuration()
     workspace.openApplicationAtURL_configuration_completionHandler_(
         NSURL.fileURLWithPath_(str(path)), config, None

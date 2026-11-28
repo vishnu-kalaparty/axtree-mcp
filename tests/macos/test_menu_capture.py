@@ -66,3 +66,12 @@ def test_capture_says_which_app_holds_the_missing_permission_or_makes_a_small_pn
 
 def test_an_app_that_does_not_exist_is_not_opened():
     assert open_target("No Such App Zzzz") == "no app called No Such App Zzzz was found"
+
+
+def test_find_app_looks_in_the_application_folders_and_never_builds_a_path():
+    from axtree_mcp.backends.macos import apps
+
+    assert apps.find_app("../Calculator") is None and apps.find_app("/bin/sh") is None
+    assert apps.find_app("No Such App Zzzz") is None
+    found = apps._installed("Calculator")
+    assert found is not None and found[1] == "com.apple.calculator"

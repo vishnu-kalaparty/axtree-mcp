@@ -104,6 +104,9 @@ def register(mcp: MCPServer, st: State) -> None:
         reason = judged.verdict.reason if isinstance(judged.verdict, safety.Ask) else None
         if st.policy.confirm == "all":
             reason = reason or "every action is confirmed"
+        typed = keys.is_bare_return(combo) and st.typed_pending(app)
+        if typed:  # Return in a page that was typed into may submit it
+            reason = reason or replies.TYPED
         if st.policy.confirm == "none" or (st.is_granted(app) and not keys.is_paste(combo)):
             reason = None
         if reason or resume:
@@ -127,6 +130,8 @@ def register(mcp: MCPServer, st: State) -> None:
             )
             if isinstance(verdict, InputRequiredResult):
                 return verdict
+            if typed:
+                st.clear_typed(app)
             if isinstance(verdict, str):
                 return verdict
         return finish(st, app, combo)

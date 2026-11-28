@@ -4,7 +4,7 @@ from conftest import call, ref_of, session, world
 from axtree_mcp.backends.base import App
 from axtree_mcp.core.model import Element
 from axtree_mcp.core.roles import Role
-from axtree_mcp.policy import PRIVATE_APPS, TERMINAL_APPS, Policy
+from axtree_mcp.policy import CODE_APPS, PRIVATE_APPS, Policy
 
 pytestmark = pytest.mark.anyio
 
@@ -54,12 +54,12 @@ async def test_only_the_allowed_apps_can_be_read():
 
 
 async def test_a_terminal_can_be_read_but_not_acted_in_unless_the_switch_is_on():
-    term = sorted(TERMINAL_APPS)[0]
+    term = sorted(CODE_APPS)[0]
     w = world(shell=term)
     async with session(w) as c:
         e = await call(c, "ax_read", app="Shell")
         out = await call(c, "ax_act", ref=ref_of(e, "Run"), action="press")
-    assert out.startswith("1. Refused: Shell is a terminal") and w.presses() == 0
+    assert out.startswith("1. Refused: Shell runs code") and w.presses() == 0
     w2 = world(Policy(allow_terminals=True), shell=term)
     async with session(w2) as c:
         e = await call(c, "ax_read", app="Shell")
@@ -68,8 +68,8 @@ async def test_a_terminal_can_be_read_but_not_acted_in_unless_the_switch_is_on()
 
 
 def test_the_two_tables_are_bundle_ids():
-    assert "com.apple.keychainaccess" in PRIVATE_APPS and "com.apple.terminal" in TERMINAL_APPS
-    assert all("." in x and x == x.lower() for x in PRIVATE_APPS | TERMINAL_APPS)
+    assert "com.apple.keychainaccess" in PRIVATE_APPS and "com.apple.terminal" in CODE_APPS
+    assert all("." in x and x == x.lower() for x in PRIVATE_APPS | CODE_APPS)
 
 
 def test_block_names_the_reason():
@@ -89,3 +89,25 @@ def test_block_names_the_reason():
 )  # fmt: skip
 def test_more_password_managers_and_authenticators_are_private(bundle: str):
     assert Policy().is_private(App(1, "X", bundle))
+
+
+@pytest.mark.parametrize(
+    "bundle",
+    ["com.apple.terminal", "com.apple.scripteditor2", "com.apple.automator", "com.apple.shortcuts",
+     "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders", "com.vscodium",
+     "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf", "dev.zed.Zed",
+     "dev.zed.Zed-Preview", "com.apple.dt.Xcode", "org.tabby", "com.termius-dmg.mac",
+     "com.jetbrains.intellij", "com.jetbrains.pycharm", "com.jetbrains.fleet"],
+)  # fmt: skip
+def test_apps_that_run_code_are_refused_for_acting_and_open_for_reading(bundle: str):
+    app = App(1, "Editor", bundle)
+    assert Policy().block(app, acting=True) == (
+        "Editor runs code, and acting in apps that run code is switched off"
+    )
+    assert Policy().block(app, acting=False) is None
+    assert Policy(allow_terminals=True).block(app, acting=True) is None
+
+
+@pytest.mark.parametrize("bundle", ["com.apple.mail", "com.apple.TextEdit", "com.jetbrainsfan.app"])
+def test_other_apps_are_not_apps_that_run_code(bundle: str):
+    assert Policy().block(App(1, "X", bundle), acting=True) is None

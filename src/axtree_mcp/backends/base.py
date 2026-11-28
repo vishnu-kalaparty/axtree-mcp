@@ -98,6 +98,11 @@ class Backend(Protocol):
         """The title of the menu item bound to the combo in the app's menu bar, if any."""
         ...
 
+    def find_app(self, name: str) -> App | None:
+        """A running or installed app by its bare name, without launching it; None when there is
+        none, or when `name` is not a bare name (a path, "..")."""
+        ...
+
     def title(self, pid: int) -> str:
         """The window title, without walking the tree."""
         ...

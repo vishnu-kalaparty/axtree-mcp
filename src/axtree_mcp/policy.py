@@ -30,8 +30,9 @@ PRIVATE_APPS = frozenset(
         "com.2fas.2fas",
     }
 )
-# Terminal apps: typing into a shell is running code. Bundle ids.
-TERMINAL_APPS = frozenset(
+# Apps that run code: a shell, a script or automation tool, an editor with a terminal built in.
+# Acting in them can run anything, so it is off unless --allow-terminals. Bundle ids, lower case.
+CODE_APPS = frozenset(
     {
         "com.apple.terminal",
         "com.googlecode.iterm2",
@@ -41,8 +42,22 @@ TERMINAL_APPS = frozenset(
         "com.mitchellh.ghostty",
         "com.github.wez.wezterm",
         "co.zeit.hyper",
+        "org.tabby",
+        "com.termius-dmg.mac",
+        "com.apple.scripteditor2",
+        "com.apple.automator",
+        "com.apple.shortcuts",
+        "com.microsoft.vscode",
+        "com.microsoft.vscodeinsiders",
+        "com.vscodium",
+        "com.todesktop.230313mzl4w4u92",
+        "com.exafunction.windsurf",
+        "dev.zed.zed",
+        "dev.zed.zed-preview",
+        "com.apple.dt.xcode",
     }
 )
+CODE_PREFIXES = ("com.jetbrains.",)  # every JetBrains IDE
 
 Confirm = Literal["risky", "all", "none"]
 
@@ -65,12 +80,17 @@ class Policy:
     def is_private(self, app: App) -> bool:
         return bool(_ids(app) & (PRIVATE_APPS | {p.lower() for p in self.private}))
 
+    @staticmethod
+    def runs_code(app: App) -> bool:
+        bundle = app.bundle_id.lower()
+        return bundle in CODE_APPS or bundle.startswith(CODE_PREFIXES)
+
     def block(self, app: App, acting: bool) -> str | None:
         """Why the app may not be used, or None."""
         if self.apps and not _ids(app) & {a.lower() for a in self.apps}:
             return f"{app.name} is not in the allowed apps"
         if self.is_private(app):
             return f"{app.name} is a private app"
-        if acting and not self.allow_terminals and app.bundle_id.lower() in TERMINAL_APPS:
-            return f"{app.name} is a terminal, and acting in terminals is switched off"
+        if acting and not self.allow_terminals and self.runs_code(app):
+            return f"{app.name} runs code, and acting in apps that run code is switched off"
         return None

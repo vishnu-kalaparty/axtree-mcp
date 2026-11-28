@@ -166,7 +166,7 @@ def _children(el: Any, raw: list[Any], role: str) -> tuple[list[Any], int]:
     return raw, 0
 
 
-def _walk(el: Any, depth: int, w: _Walk) -> Element | None:
+def _walk(el: Any, depth: int, w: _Walk, web: bool = False) -> Element | None:
     if w.stop() or depth > DEPTH:
         w.truncated = w.truncated or depth > DEPTH
         w.skipped += 1
@@ -186,6 +186,8 @@ def _walk(el: Any, depth: int, w: _Walk) -> Element | None:
         return None
     w.count += 1
     element, raw, failed = make(el, slots)
+    if web:  # inside web content: the page, not the app, is what a press may submit
+        element.states = element.states | {"web"}
     if failed:
         w.truncated = True
     role = ax.text(slots[0])
@@ -203,11 +205,23 @@ def _walk(el: Any, depth: int, w: _Walk) -> Element | None:
     try:
         read: dict[int, Element | None] = {}
         for i in chosen:  # the focused branch first, so a cap never cuts it
-            read[i] = _walk(kids[i], depth + 1, w)
+            read[i] = _walk(kids[i], depth + 1, w, web or role == "AXWebArea")
     finally:
         w.path.discard(key)
     element.children = [c for i in sorted(chosen) if (c := read[i]) is not None]  # document order
     return element
+
+
+def in_web(el: Any) -> bool:
+    """Whether the element is inside a web area."""
+    cur = el
+    for _ in range(40):
+        if ax.text(ax.attr(cur, "AXRole")) == "AXWebArea":
+            return True
+        cur = ax.attr(cur, "AXParent")
+        if isinstance(cur, ax.Failed | ax.Absent):
+            return False
+    return False
 
 
 def _wait_for_web(el: Any) -> list[Any]:
@@ -271,7 +285,6 @@ def read(pid: int, name: str = "") -> Snapshot:
     """The whole tree of the app's window, or of the dialog in front of it. Raises Unresponsive."""
     app = ax.app_element(pid)
     with ax.timeout():
-        ax.set_attr(app, "AXManualAccessibility", True)  # web and Electron apps build their tree
         windows = ax.attr(app, "AXWindows")
         hung = isinstance(windows, ax.Failed) and windows.code == ax.CANNOT_COMPLETE
         if hung and isinstance(ax.attr(app, "AXRole"), ax.Failed):  # probe once
@@ -432,6 +445,8 @@ def element_now(el: Any, context: bool = False) -> Element | None:
         element, kids, _failed = make(el, slots)
         names = ax.actions(el)
         element.actions = tuple(names) if isinstance(names, list) else ()
+        if in_web(el):
+            element.states = element.states | {"web"}
         if kids:  # the text inside it counts, though its children are not read
             inner = _inner_text(kids)
             element.texts = tuple(dict.fromkeys([*element.texts, *([inner] if inner else [])]))

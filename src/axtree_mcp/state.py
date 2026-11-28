@@ -70,6 +70,7 @@ class State:
         self._brought: set[str] = set()
         self._woken: set[int] = set()  # apps a wake was tried for
         self._owed: list[str] = []  # said once, in the next reply that is shown
+        self._typed: dict[int, str] = {}  # pages typed into: the window title at the time
 
     # apps and reads
 
@@ -181,6 +182,21 @@ class State:
 
     def title(self, app: App) -> str:
         return self.backend.title(app.pid)
+
+    def mark_typed(self, app: App) -> None:
+        """Text was typed or set in a page: the next press in this window may submit it."""
+        self._typed[app.pid] = self.title(app)
+
+    def typed_pending(self, app: App) -> bool:
+        """Whether a page in this window was typed into. A new window (another title) clears it."""
+        seen = self._typed.get(app.pid)
+        if seen is not None and seen != self.title(app):
+            del self._typed[app.pid]
+            return False
+        return seen is not None
+
+    def clear_typed(self, app: App) -> None:
+        self._typed.pop(app.pid, None)
 
     def grant(self, app: App) -> None:
         """The user allowed asks in this process. A new process of the same app is not allowed."""

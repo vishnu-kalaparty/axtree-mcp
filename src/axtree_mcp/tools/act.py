@@ -44,6 +44,7 @@ class Plan:
     label: str
     asks: bool
     reason: str
+    typed: bool = False  # the question is about text typed into a page
 
     @property
     def fp(self) -> tuple[str, ...]:
@@ -107,10 +108,19 @@ def prepare(st: State, step: Step) -> Plan | str:
     verdict = _verdict(st, step, live, texts) if rated else safety.Routine()
     if isinstance(verdict, safety.Refuse):
         return replies.refused_money(label)
-    asks = isinstance(verdict, safety.Ask) or st.policy.confirm == "all"
+    # after text was typed in a page, a press that does not dismiss may submit it
+    typed = (
+        step.action in ("press", "double_click")
+        and normalize(label) not in safety.SAFE_LABELS
+        and st.typed_pending(app)
+    )
+    asks = isinstance(verdict, safety.Ask) or typed or st.policy.confirm == "all"
     asks = asks and st.policy.confirm != "none" and not st.is_granted(app)
-    reason = verdict.reason if isinstance(verdict, safety.Ask) else "every action is confirmed"
-    return Plan(step, ref, app, live, label, asks, reason)
+    if isinstance(verdict, safety.Ask):
+        reason = verdict.reason
+    else:
+        reason = replies.TYPED if typed else "every action is confirmed"
+    return Plan(step, ref, app, live, label, asks, reason, typed)
 
 
 def _verdict(st: State, step: Step, live: Element, texts: list[str]) -> safety.Verdict:
@@ -126,11 +136,23 @@ def _verdict(st: State, step: Step, live: Element, texts: list[str]) -> safety.V
     return safety.worst(found)
 
 
+def _typed_into_a_page(plan: Plan, out: Outcome) -> bool:
+    """Text went into a field of a web page, other than a search field."""
+    live = plan.live
+    return (
+        plan.step.action in ("type", "set_value")
+        and out.status in (Status.SENT, Status.MAYBE_SENT)
+        and "web" in live.states
+        and "search" not in live.states
+        and not safety.is_search(texts_of(live))
+    )
+
+
 def question(plan: Plan, title: str) -> Question:
     verb = VERBS.get(plan.step.action, plan.step.action.replace("_", " ").capitalize())
     return Question(
         f"{verb} “{app_text(plan.label)}”", plan.app, title, plan.reason, plan.fp,
-        label=plan.label,
+        label=plan.label, named_app=plan.reason != replies.TYPED,
     )  # fmt: skip
 
 
@@ -214,12 +236,16 @@ def register(mcp: MCPServer, st: State) -> None:
                 )
                 if isinstance(verdict, InputRequiredResult):
                     return verdict
+                if plan.typed:  # the question was asked, whatever the answer
+                    st.clear_typed(plan.app)
                 if isinstance(verdict, str):
                     lines.append(f"{n}. {verdict}")
                     break
                 resume = None
             st.baseline(plan.app)
             out, pid = perform(st, plan), plan.app.pid
+            if _typed_into_a_page(plan, out):
+                st.mark_typed(plan.app)
             if out.status is Status.SENT:
                 said = f" {out.detail}" if out.detail else ""
                 lines.append(f"{n}. {replies.done(plan.describe())}{said}")

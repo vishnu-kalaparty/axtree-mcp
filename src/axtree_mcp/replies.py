@@ -22,6 +22,7 @@ BEHIND = (
     "No change seen. {app} is behind other windows, so a page there may not have updated yet. "
     "Read again, or bring it forward with ax_open."
 )
+TYPED = "text was typed into this page and this may submit it"
 UNCHANGED = "unchanged"
 
 

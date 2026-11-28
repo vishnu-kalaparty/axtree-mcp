@@ -55,6 +55,7 @@ class FakeScreen:
         self.cannot_wake: set[int] = set()
         self.stuck: set[int] = set()  # activate does nothing for these
         self.woken: list[int] = []
+        self.installed: dict[str, App] = {}  # apps that are installed but not running
         self.covered: set[Hashable] = set()  # elements with an overlay on top of them
         self.open_menus: dict[int, tuple[str, Element]] = {}  # a menu open in an app: title, items
         self.shortcuts: dict[tuple[frozenset[str], str], str] = {}  # a menu's key bindings
@@ -75,6 +76,10 @@ class FakeScreen:
             App(pid, name, bundle_id, started=float(pid)), title, root, frame
         )
         return pid
+
+    def retitle(self, pid: int, title: str) -> None:
+        """The window shows something else now: a new page, a new window."""
+        self._windows[pid].title = title
 
     def quit(self, pid: int) -> None:
         """The app is gone."""
@@ -213,6 +218,12 @@ class FakeScreen:
 
     def shortcut_title(self, pid: int, combo: str) -> str | None:
         return self.shortcuts.get(parse(combo))
+
+    def find_app(self, name: str) -> App | None:
+        if "/" in name or ".." in name or "\\" in name:
+            return None
+        running = next((a for a in self.apps() if a.name == name), None)
+        return running or self.installed.get(name)
 
     def frontmost(self, pid: int) -> bool:
         return self.front_pid == pid

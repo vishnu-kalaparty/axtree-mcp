@@ -21,17 +21,18 @@ from axtree_mcp.backends.macos import (
     observer,
     permission,
     reader,
-    wake,
 )
+from axtree_mcp.backends.macos.wake import Waker
 from axtree_mcp.core.model import Element
 from axtree_mcp.core.outline import has_page
 
 
 class MacBackend:
-    def __init__(self) -> None:
+    def __init__(self, wake: bool = True) -> None:
+        self._wake_allowed = wake  # False: --no-browser-wake, no browser is ever touched
         self._observers: dict[int, observer.Observer] = {}
         self._mark = time.monotonic()  # when the last action began
-        self._waker = wake.Waker()
+        self._waker = Waker()
 
     def _watch(self, pid: int) -> observer.Observer:
         if pid not in self._observers:
@@ -55,6 +56,9 @@ class MacBackend:
 
     def shortcut_title(self, pid: int, combo: str) -> str | None:
         return reader.shortcut_title(pid, combo)
+
+    def find_app(self, name: str) -> App | None:
+        return apps.find_app(name)
 
     def frontmost(self, pid: int) -> bool:
         return apps.is_frontmost(pid)
@@ -87,6 +91,8 @@ class MacBackend:
 
     def read(self, pid: int) -> Snapshot:
         self._watch(pid)  # notices from now on, so a later settle has something to go by
+        if self._wake_allowed and self._waker.chromium_based(pid):
+            self._waker.manual(pid)
         name = next((a.name for a in apps.running() if a.pid == pid), "")
         return reader.read(pid, name)
 

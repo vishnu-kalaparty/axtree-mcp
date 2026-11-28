@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from mac_helpers import Fixture
 
-from axtree_mcp.backends.macos import ax
+from axtree_mcp.backends.macos import MacBackend, ax, wake
 
 CHILD = Path(__file__).with_name("wake_child.py")
 EUI = "AXEnhancedUserInterface"
@@ -42,3 +42,25 @@ def test_an_app_that_already_had_it_on_is_never_turned_off(fixture: Fixture):
     run_and_signal(fixture.pid, signal.SIGTERM)
     assert ax.flag(ax.attr(app, EUI)) is True
     ax.set_attr(app, EUI, False)
+
+
+def test_the_manual_flag_is_written_only_for_chromium_based_apps_and_put_back(
+    fixture: Fixture, monkeypatch
+):
+    writes: list[tuple[str, object]] = []
+    real = ax.set_attr
+    monkeypatch.setattr(ax, "set_attr", lambda el, n, v: (writes.append((n, v)), real(el, n, v))[1])
+    backend = MacBackend()
+    backend.read(fixture.pid)
+    assert [w for w in writes if w[0] == "AXManualAccessibility"] == []  # not a browser
+
+    monkeypatch.setattr(wake.Waker, "chromium_based", lambda self, pid: True)
+    backend.read(fixture.pid)
+    assert ("AXManualAccessibility", True) in writes
+
+    writes.clear()
+    MacBackend(wake=False).read(fixture.pid)  # --no-browser-wake
+    assert [w for w in writes if w[0] == "AXManualAccessibility"] == []
+
+    backend.close()
+    assert ("AXManualAccessibility", False) in writes  # put back, like the other flag

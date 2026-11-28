@@ -37,14 +37,14 @@ def parse(argv: list[str]) -> tuple[str, Policy]:
     return a.command, policy
 
 
-def load_backend() -> Backend | None:
+def load_backend(policy: Policy | None = None) -> Backend | None:
     """The backend for this system, or None. Each system's backend is imported only here."""
     if sys.platform == "darwin":
         try:
             from axtree_mcp.backends.macos import MacBackend
         except ImportError:  # the system packages are not installed
             return None
-        return MacBackend()
+        return MacBackend(wake=not (policy and policy.no_browser_wake))
     return None
 
 
@@ -72,7 +72,7 @@ def doctor(backend: Backend | None, say: Callable[[str], None] = print) -> int:
 
 def main(argv: list[str] | None = None, backend: Backend | None = None) -> int:
     command, policy = parse(sys.argv[1:] if argv is None else argv)
-    backend = backend or load_backend()
+    backend = backend or load_backend(policy)
     if command == "doctor":
         return doctor(backend)
     if backend is None:

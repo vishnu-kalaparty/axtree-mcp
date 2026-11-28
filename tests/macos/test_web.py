@@ -81,3 +81,14 @@ async def test_a_web_button_goes_through_the_gate_and_a_money_one_is_refused(fix
     assert sent.startswith("1. Done: press Web send.") and len(asked) == 1
     assert paid.startswith("1. Refused:")
     assert "Web sent: 1" in read(fixture, True)
+
+
+def test_elements_inside_the_page_carry_the_web_state_and_native_ones_do_not(fixture: Fixture):
+    root = fixture.backend.read(fixture.pid).root
+    page, native = find(root, "Web name"), find(root, "Name")
+    assert page is not None and native is not None
+    assert "web" in page.states and "web" not in native.states
+    live = fixture.backend.alive(page.key)  # an element read on its own is placed too
+    assert live is not None and "web" in live.states
+    send = fixture.backend.alive(native.key)
+    assert send is not None and "web" not in send.states
