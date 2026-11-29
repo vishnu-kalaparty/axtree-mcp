@@ -249,7 +249,9 @@ def register(mcp: MCPServer, st: State) -> None:
                 if plan.typed:  # the question was asked, whatever the answer
                     st.clear_typed(plan.app)
                 if isinstance(verdict, str):
-                    if "cannot show the question" in verdict:  # a step for the user: ring it
+                    if (
+                        "cannot show the question" in verdict or verdict == replies.CLOSED
+                    ):  # a step for the user: ring it
                         verdict += st.ringed(plan.live.frame)
                     lines.append(f"{n}. {verdict}")
                     break

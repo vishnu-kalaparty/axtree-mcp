@@ -105,7 +105,7 @@ Every reply to an action starts with one of five words.
 | `Not sent` | The action was stopped before it reached the app. The reply says why. |
 | `May have been sent` | The system reported an error, but the app may have acted. Read again before any retry. The server never repeats a press. |
 | `Refused` | A rule forbids it: a payment, a password, card or code field, a private app, an app that runs code, or an app outside `--apps` |
-| `Not done` | It did not happen for another reason: the user declined, the control changed while the user decided, the client cannot show the question, or the name is unknown or gone |
+| `Not done` | It did not happen for another reason: the user declined, the question was closed without an answer (the control is ringed on screen), the control changed while the user decided, the client cannot show the question, or the name is unknown or gone |
 
 In `ax_act` each step is numbered, as in `1. Done: press Send.`. After a step that was sent, the reply ends with the lines that changed, or `No visible change.`.
 

@@ -32,11 +32,23 @@ async def test_a_decline_does_nothing():
     assert w.presses() == 0 and len(w.asked) == 1
 
 
-async def test_a_cancel_does_nothing():
+CLOSED = "Not done: the question was closed without an answer. Ask the user to do this step."
+
+
+async def test_a_closed_question_is_not_a_decline_and_rings_the_control():
+    w = world()
+    w.fake.change("send", frame=(10.0, 20.0, 80.0, 24.0))
+    async with session(w, "cancel") as c:
+        out = await press(c, "Send")
+    assert out == f"1. {CLOSED} It is ringed on screen."
+    assert w.presses() == 0 and len(w.asked) == 1 and len(w.fake.highlights) == 1
+
+
+async def test_a_closed_question_for_a_key_rings_the_focus_and_sends_nothing():
     w = world()
     async with session(w, "cancel") as c:
-        assert (await press(c, "Send")).startswith("1. Not done: the user declined")
-    assert w.presses() == 0
+        out = await call(c, "ax_key", combo="cmd+return")
+    assert out.startswith(CLOSED) and w.keys() == []
 
 
 async def test_an_accept_presses_exactly_once():

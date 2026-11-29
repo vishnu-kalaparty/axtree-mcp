@@ -135,7 +135,9 @@ def register(mcp: MCPServer, st: State) -> None:
             if typed:
                 st.clear_typed(app)
             if isinstance(verdict, str):
-                if "cannot show the question" in verdict:  # a step for the user: ring the focus
+                if (
+                    "cannot show the question" in verdict or verdict == replies.CLOSED
+                ):  # a step for the user: ring the focus
                     verdict += st.ringed(focused.frame if focused else None)
                 return verdict
         return finish(st, app, combo)

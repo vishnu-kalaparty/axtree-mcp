@@ -6,6 +6,7 @@ from axtree_mcp.core.text import app_text
 OUTCOMES = ("Done", "Not sent", "May have been sent", "Refused", "Not done")
 
 DECLINED = "Not done: the user declined."
+CLOSED = "Not done: the question was closed without an answer. Ask the user to do this step."
 GONE = "Not done: the app asked about is gone. Read again."
 CHANGED = "Not done: the control changed while the user was deciding. Read again."
 REPLAYED = "Not done: this question was already answered or is from an earlier run. Read again."

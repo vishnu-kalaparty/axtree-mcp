@@ -120,6 +120,8 @@ async def gate(
         answer = await ctx.session.elicit_form(q.message, q.schema)
         asked, now = q.fp, recheck()
         st.ask_answered(token, q.app, answer.action == "accept")
+    if answer.action == "cancel":  # closed with no answer: nobody declined
+        return replies.CLOSED
     if answer.action != "accept":
         return replies.DECLINED
     if asked is not None and list(asked) != list(now or ()):
