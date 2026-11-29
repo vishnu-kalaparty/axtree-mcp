@@ -14,15 +14,49 @@ def _names(value: str) -> list[str]:
 
 def parse(argv: list[str]) -> tuple[str, Policy]:
     p = argparse.ArgumentParser(prog="axtree-mcp", description="Read and use desktop apps.")
-    p.add_argument("command", nargs="?", choices=["serve", "doctor"], default="serve")
-    p.add_argument("--read-only", action="store_true", help="register only read and capture")
-    p.add_argument("--confirm", choices=["risky", "all", "none"], default="risky")
-    p.add_argument("--apps", default="", help="only these apps, by name or bundle id")
-    p.add_argument("--private", action="append", default=[], help="more private apps")
-    p.add_argument("--allow-terminals", action="store_true")
-    p.add_argument("--no-capture", action="store_true")
-    p.add_argument("--no-browser-wake", action="store_true", help="never wake a browser page")
-    p.add_argument("--quiet-when-running", default="", metavar="BUNDLE_ID")
+    p.add_argument(
+        "command",
+        nargs="?",
+        choices=["serve", "doctor"],
+        default="serve",
+        help="serve over standard input and output (default), or check the set-up",
+    )
+    p.add_argument(
+        "--read-only",
+        action="store_true",
+        help="register only ax_read, ax_capture and ax_show: no tool that acts",
+    )
+    p.add_argument(
+        "--confirm",
+        choices=["risky", "all", "none"],
+        default="risky",
+        help="when to ask the user: risky (default), before every action, or never",
+    )
+    p.add_argument(
+        "--apps", default="", help="only these apps, by name or bundle id, comma separated"
+    )
+    p.add_argument(
+        "--private",
+        action="append",
+        default=[],
+        help="more private apps, by name or bundle id; may be repeated",
+    )
+    p.add_argument(
+        "--allow-terminals",
+        action="store_true",
+        help="allow acting in apps that run code: terminals, script tools, editors with a terminal",
+    )
+    p.add_argument("--no-capture", action="store_true", help="do not register ax_capture")
+    p.add_argument(
+        "--no-browser-wake",
+        action="store_true",
+        help="never turn on accessibility in a browser or Electron app",
+    )
+    p.add_argument(
+        "--quiet-when-running", default="", metavar="BUNDLE_ID",
+        help="while this app runs, the app that launched the server comes forward 20 seconds "
+        "after a question starts",
+    )  # fmt: skip
     a = p.parse_args(argv)
     policy = Policy(
         read_only=a.read_only,

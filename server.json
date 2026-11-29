@@ -1,0 +1,23 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.vishnu-kalaparty/axtree-mcp",
+  "title": "axtree-mcp",
+  "description": "Read and use desktop apps through the accessibility tree, with a confirmation step.",
+  "version": "0.0.1",
+  "repository": {
+    "url": "https://github.com/vishnu-kalaparty/axtree-mcp",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "axtree-mcp",
+      "version": "0.0.1",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
