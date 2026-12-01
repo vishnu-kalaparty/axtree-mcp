@@ -1,11 +1,12 @@
-"""Shared by the macOS tests: the fixture's handle and small tree helpers."""
+"""Shared by the macOS tests: the fixture's handle. The tree helpers live in tests/support.py and
+the backend pinned to one app in evals/task/stdio_server.py, which the evals start as a server."""
 
-from collections.abc import Iterator
 from dataclasses import dataclass
 
-from axtree_mcp.backends.base import App
 from axtree_mcp.backends.macos import MacBackend
 from axtree_mcp.core.model import Element
+from evals.task.stdio_server import PinnedApp as FixtureOnly  # noqa: F401
+from support import find, walk  # noqa: F401
 
 
 @dataclass
@@ -21,32 +22,3 @@ class Fixture:
         found = find(self.backend.read(self.pid).root, name)
         assert found is not None, f"no {name!r} in the fixture"
         return found
-
-
-class FixtureOnly(MacBackend):
-    """The fixture is an accessory app, which the app list leaves out: add it, and nothing else."""
-
-    def __init__(self, pid: int) -> None:
-        super().__init__()
-        self.app = App(pid, "Fixture", "test.fixture", 1.0)
-
-    def apps(self) -> list[App]:
-        return [self.app]
-
-    def front_app(self) -> App | None:
-        return self.app
-
-    def host_app(self) -> App | None:
-        return None
-
-
-def find(el: Element, name: str) -> Element | None:
-    if el.name == name:
-        return el
-    return next((f for c in el.children if (f := find(c, name))), None)
-
-
-def walk(el: Element) -> Iterator[Element]:
-    yield el
-    for c in el.children:
-        yield from walk(c)

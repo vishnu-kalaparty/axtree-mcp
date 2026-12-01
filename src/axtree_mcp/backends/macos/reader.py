@@ -58,8 +58,9 @@ def _num(v: float) -> str:
     return str(int(v)) if v == int(v) else f"{v:g}"
 
 
-def make(el: Any, slots: list[ax.Slot]) -> tuple[Element, list[Any], bool]:
-    """The Element for one batch of attributes, its raw children, and whether a slot failed."""
+def make(el: Any, slots: list[ax.Slot], web: bool = False) -> tuple[Element, list[Any], bool]:
+    """The Element for one batch of attributes, its raw children, and whether a slot failed.
+    web: the element is inside a page."""
     (
         role,
         sub,
@@ -80,6 +81,8 @@ def make(el: Any, slots: list[ax.Slot]) -> tuple[Element, list[Any], bool]:
     ) = slots
     failed = any(_broken(s) for s in (role, value, kids))
     kind = role_of(ax.text(role), ax.text(sub))
+    if web and ax.text(role) == "AXIncrementor":  # a page's number field or date part: typed into
+        kind = Role.FIELD
     secure = "AXSecureTextField" in (role, sub)
     states: set[str] = set()
     num = ax.number(value)
@@ -183,7 +186,7 @@ def read_tree(el: Any, depth: int, w: Walk, web: bool = False) -> Element | None
     if ax.text(slots[1]) in CHROME:  # window buttons: the subrole came with the batch
         return None
     w.count += 1
-    element, raw, failed = make(el, slots)
+    element, raw, failed = make(el, slots, web)
     if web:  # inside web content: the page, not the app, is what a press may submit
         element.states = element.states | {"web"}
     if failed:

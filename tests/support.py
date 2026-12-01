@@ -1,15 +1,30 @@
-"""Helpers for the fixture files, where invisible and look-alike characters are escapes."""
+"""Helpers shared by every tier: the fixture files (where invisible and look-alike characters are
+escapes) and the tree helpers. Pure Python, so the small tier can import it on any system."""
 
 import csv
 import itertools
 import json
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 from axtree_mcp.core.model import Element
 from axtree_mcp.core.roles import Role
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def find(el: Element, name: str) -> Element | None:
+    """The first element with this name, depth first."""
+    if el.name == name:
+        return el
+    return next((f for c in el.children if (f := find(c, name))), None)
+
+
+def walk(el: Element) -> Iterator[Element]:
+    yield el
+    for c in el.children:
+        yield from walk(c)
 
 
 def unescape(s: str) -> str:

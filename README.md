@@ -109,7 +109,8 @@ A Chromium browser builds its page tree only when asked. On the first read of su
 - A page that labels its pay button "Next" is not caught by a word rule. The rules lower risk and are not a security boundary.
 - The word lists are English first, with delete, send and pay words in ten other languages.
 - The Accessibility permission belongs to the launching app, so other tools started from the same terminal share it.
-- It has been tested on one Mac, against the project's own test window and a throwaway Brave instance. Safari, Electron apps and a second display are not yet exercised.
+- It has been tested on one Mac, against the project's own test window and throwaway Brave and Chrome instances. Safari, Electron apps and a second display are not yet exercised. [`evals/agent/SWEEP.md`](evals/agent/SWEEP.md) runs every action on every common form control in Chrome and checks the page against each reply.
+- In a Chromium page, a list (`select`) cannot be set: it takes no written value and its open menu gets no keyboard focus, so the server says so and leaves it to the user. A date field's parts do not take typed digits.
 - A model has not yet been run against a set of tasks with it, so there is no success rate to report.
 - It is macOS only. The core has no system imports, so another system needs one new backend folder.
 

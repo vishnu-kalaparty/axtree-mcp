@@ -27,6 +27,7 @@ dev = [
     "ruff",
     "pyright",
     "pyobjc-framework-webkit>=13.1 ; sys_platform == 'darwin'",
+    "websockets>=17.4",
 ]
 
 [tool.hatch.version]
@@ -38,6 +39,11 @@ packages = ["src/axtree_mcp"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests", "."]
+addopts = ["--strict-markers", "-p", "tiers"]
+markers = [
+    "realapp: drives real apps through the Accessibility API (medium; needs the permission)",
+    "browser: drives a throwaway Chromium instance (medium; opt in with --browser)",
+]
 
 [tool.ruff]
 line-length = 100

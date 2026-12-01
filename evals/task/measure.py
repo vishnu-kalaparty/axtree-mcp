@@ -47,11 +47,11 @@ async def accept(_ctx, _params) -> ElicitResult:
     return ElicitResult(action="accept", content={"scope": "once"})
 
 
-def server(pid: int) -> StdioServerParameters:
-    """The CLI as an MCP client starts it: a subprocess over stdio, pinned to the fixture."""
-    return StdioServerParameters(
-        command=sys.executable, args=["-m", "evals.task.stdio_server", str(pid)], cwd=str(ROOT)
-    )
+def server(pid: int, *app: str) -> StdioServerParameters:
+    """The CLI as an MCP client starts it: a subprocess over stdio, pinned to one process (the
+    fixture, or the app given as NAME BUNDLE_ID)."""
+    args = ["-m", "evals.task.stdio_server", str(pid), *app]
+    return StdioServerParameters(command=sys.executable, args=args, cwd=str(ROOT))
 
 
 def ref(outline: str, name: str) -> str:
@@ -102,7 +102,7 @@ async def capture(pid: int) -> tuple[str, str] | None:
         r = await c.call_tool("ax_capture", {"app": "Fixture"})
     for b in r.content:
         if getattr(b, "type", "") == "image":
-            return b.mimeType, b.data  # type: ignore[union-attr]
+            return b.mime_type, b.data  # type: ignore[union-attr]
     return None
 
 

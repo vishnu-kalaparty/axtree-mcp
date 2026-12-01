@@ -108,7 +108,8 @@ class State:
         """Raises Unresponsive. A search looks at the whole tree, not only what is on screen."""
         snap = self.backend.read(app.pid)
         notes: list[str] = []
-        if not has_page(snap.root) and self.backend.chromium_based(app.pid):
+        alone = snap.menu or snap.dialog  # read alone: a menu or dialog holds no page
+        if not alone and not has_page(snap.root) and self.backend.chromium_based(app.pid):
             snap, notes = self._wake(app, snap)
         if find:  # the whole tree, as outline and as text; a line holds every word
             out = outline(snap.root, self.refs, None, False, app.pid)

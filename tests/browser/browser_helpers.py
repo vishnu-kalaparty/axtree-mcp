@@ -13,12 +13,7 @@ from axtree_mcp.backends.base import App
 from axtree_mcp.backends.macos import MacBackend, apps, ax, permission
 from axtree_mcp.core.model import Element
 from axtree_mcp.core.roles import Role
-
-
-def find(el: Element, name: str) -> Element | None:
-    if el.name == name:
-        return el
-    return next((f for c in el.children if (f := find(c, name))), None)
+from support import find  # noqa: F401
 
 
 def web_area(el: Element) -> Element | None:

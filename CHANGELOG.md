@@ -4,6 +4,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- A Chromium page's slider is set by stepping it; it was focused and typed into, and the keys reached the field that still had focus.
+- A Chromium page's number field and date parts read as fields, so they take typing and a set value.
+- In a page, a set value types only into fields: a checkbox, button or list is refused, since keys aimed at one landed in the field that had focus.
+- In a page, focus is checked again after a moment before any key is sent: Chromium reports the new focus before its page has moved it.
+- A number field that reads back a number is reported done.
+- A menu or dialog open in a browser is no longer taken for a page with no tree.
+
 ### Added
 
 - MCP server over standard input and output, with five tools: `ax_read`, `ax_act`, `ax_key`, `ax_capture` and `ax_open`.

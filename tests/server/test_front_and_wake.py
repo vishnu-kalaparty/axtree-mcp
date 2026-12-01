@@ -79,6 +79,15 @@ async def test_an_app_that_is_not_chromium_based_is_never_woken():
     assert w.fake.woken == [] and HINT not in out and "Turned on" not in out
 
 
+async def test_a_menu_open_in_a_browser_is_not_taken_for_a_page_with_no_tree():
+    w, pid = browser_world(asleep=False)
+    items = [Element(Role.BUTTON, "Green", key="m-green")]
+    w.fake.open_menus[pid] = ("Color", Element(Role.MENU, children=items))
+    async with session(w) as c:
+        out = await call(c, "ax_read", mode="outline", app="Page")
+    assert "menu: Color" in out and HINT not in out and w.fake.woken == []
+
+
 async def test_a_browser_that_is_already_awake_is_left_alone():
     w, pid = browser_world(asleep=False)
     async with session(w) as c:

@@ -30,6 +30,7 @@ function bump() { n += 1; document.getElementById('c').textContent = 'Sent: ' + 
 </script>
 </body></html>""".replace("__ROWS__", "".join(f"<tr><td>Cell {i}</td></tr>" for i in range(40)))
 APPS = ("Brave Browser", "Google Chrome")
+BUNDLES = {"Brave Browser": "com.brave.Browser", "Google Chrome": "com.google.Chrome"}
 
 
 @dataclass
@@ -39,6 +40,11 @@ class Instance:
     profile: Path
     flags: tuple[str, ...]
     started: float  # time.monotonic() at launch
+    port: int | None = None  # the DevTools port, when one was asked for
+
+    @property
+    def bundle(self) -> str:
+        return BUNDLES[self.app]
 
 
 def _processes() -> list[tuple[int, int, str]]:
@@ -102,21 +108,30 @@ def _alive(pid: int) -> bool:
 
 
 @contextlib.contextmanager
-def launch(flags: tuple[str, ...] = (), app: str | None = None) -> Iterator[Instance | None]:
+def launch(
+    flags: tuple[str, ...] = (),
+    app: str | None = None,
+    page: str = PAGE,
+    url: str | None = None,
+    port: int | None = None,
+) -> Iterator[Instance | None]:
     """Start the instance in the background (`open -g -n`), yield it, and clean up in any case.
-    Yields None when it did not start."""
+    Yields None when it did not start. It opens url, or the page written to a file; port opens
+    DevTools on that local port, for the evals that read the page's own state."""
     root = Path(tempfile.mkdtemp(prefix="axtree-browser-"))
     pid: int | None = None
     try:
-        page = root / "page.html"
-        page.write_text(PAGE, encoding="utf-8")
+        file = root / "page.html"
+        file.write_text(page, encoding="utf-8")
         profile = root / "profile"
         profile.mkdir()
+        extra = (f"--remote-debugging-port={port}",) if port else ()
         for name in [app] if app else APPS:
             started = time.monotonic()
             subprocess.run(
                 ["open", "-g", "-n", "-a", name, "--args", f"--user-data-dir={profile}",
-                 "--no-first-run", "--no-default-browser-check", *flags, f"file://{page}"],
+                 "--no-first-run", "--no-default-browser-check", *flags, *extra,
+                 url or f"file://{file}"],
                 check=False, capture_output=True,
             )  # fmt: skip
             for _ in range(100):
@@ -125,7 +140,7 @@ def launch(flags: tuple[str, ...] = (), app: str | None = None) -> Iterator[Inst
                     break
                 time.sleep(0.1)
             if pid:
-                yield Instance(pid, name, profile, flags, started)
+                yield Instance(pid, name, profile, flags, started, port)
                 return
         yield None
     finally:

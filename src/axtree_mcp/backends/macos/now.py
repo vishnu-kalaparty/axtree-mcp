@@ -128,10 +128,11 @@ def element_now(el: Any, context: bool = False) -> Element | None:
         return None
     if isinstance(slots[0], ax.Failed | ax.Absent):
         return None
-    element, kids, _failed = make(el, slots)
+    web = in_web(el)
+    element, kids, _failed = make(el, slots, web)
     names = ax.actions(el)
     element.actions = tuple(names) if isinstance(names, list) else ()
-    if in_web(el):
+    if web:
         element.states = element.states | {"web"}
     if inner := collect(_inside(kids)):  # the text inside it counts, though its children are not
         element.name = element.name or inner  # the label the outline gave it
