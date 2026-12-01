@@ -15,12 +15,19 @@ On macOS this also installs the PyObjC packages. On other systems the pure parts
     uv run ruff check
     uv run ruff format --check
     uv run pyright
-    uv run pytest tests/unit tests/server
-    uv run pytest tests/macos
+    uv run pytest
 
 On Linux the macOS packages are missing, so pyright reports errors there. CI runs it on macOS only.
 
-`tests/unit` and `tests/server` use an in-memory backend and run on any system, with or without the macOS packages. `tests/macos` starts a small window of its own and reads only that window. It skips itself without the Accessibility permission, which the app that runs the tests must hold (`uv run axtree-mcp doctor` says whether it does).
+Tests are tiered by what they use (Software Engineering at Google, ch. 11), and each bug gets its test in the lowest tier that shows it:
+
+| Tier | Folder | Uses | Select with |
+|---|---|---|---|
+| small | `tests/unit`, `tests/server` | one process and an in-memory backend; any system | `-m "not realapp and not browser"` |
+| medium | `tests/macos` | the Accessibility API on a small window the tests start and read alone; skips without the permission (`uv run axtree-mcp doctor`) | `-m realapp` |
+| medium | `tests/browser` | a throwaway Brave or Chrome instance; off unless asked | `--browser` |
+
+The tiers are markers that `tests/tiers.py` sets by folder; an unknown marker is an error. Model runs that cost money are not tests: they live in `evals/agent` (see `evals/README.md`).
 
 If you change a tool's name, description or arguments, the contract test fails. After checking that the change is meant, rewrite the saved file with:
 
@@ -33,7 +40,7 @@ Two sets of tests change what is on your screen, so they stay off until you ask.
 | Switch | What it runs | What it does to your screen |
 |---|---|---|
 | `AXTREE_FOCUS_TESTS=1` | The tests in `tests/macos` that need the test window in front | Brings the test window to the front and sends clicks and keys to it. Do not use the computer while it runs. |
-| `AXTREE_BROWSER_TESTS=1` | `tests/browser` | Starts a separate Brave or Chrome instance with a throwaway profile and a window of its own. The instance may come to the front, and the app that was in front is put back. Your own browser is not read or touched. |
+| `--browser` (or `AXTREE_BROWSER_TESTS=1`) | `tests/browser` | Starts a separate Brave or Chrome instance with a throwaway profile and a window of its own. The instance may come to the front, and the app that was in front is put back. Your own browser is not read or touched. |
 
 Example:
 
