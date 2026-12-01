@@ -4,6 +4,7 @@ import pytest
 from conftest import call, ref_of, session, world
 
 from axtree_mcp.policy import Policy
+from support import every_async
 
 pytestmark = pytest.mark.anyio
 
@@ -30,14 +31,17 @@ async def test_show_rings_the_element_and_sends_no_input_at_all():
     assert w.asked == [] and w.fake.reads == 1  # nothing to read again: nothing changed
 
 
-@pytest.mark.parametrize("label", ["Pay now", "Send"])
-async def test_show_is_never_rated_and_never_asks(label: str):
+async def _show_is_never_rated_and_never_asks(label: str):
     w = world()
     framed(w)
     async with session(w, "decline") as c:
         out = await call(c, "ax_act", ref=await ref(c, label), action="show")
     assert out == f"1. Done: show {label}. It is ringed on screen."
     assert w.asked == [] and len(w.fake.highlights) == 1
+
+
+async def test_show_is_never_rated_and_never_asks():
+    await every_async("label", ["Pay now", "Send"], _show_is_never_rated_and_never_asks)
 
 
 async def test_a_ring_that_could_not_be_drawn_is_said_and_nothing_else_fails():

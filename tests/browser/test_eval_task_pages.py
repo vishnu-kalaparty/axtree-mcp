@@ -10,6 +10,7 @@ from browser_helpers import ready_or_skip
 from evals.agent.browser import Browser, FormServer
 from evals.agent.graders import NAME, NOTES
 from evals.agent.tasks import TASKS, End, price
+from support import every
 
 BY_ID = {t.id: t for t in TASKS}
 SET = "document.getElementById"
@@ -38,8 +39,7 @@ def opened(task_id: str):
         pytest.skip(str(e))
 
 
-@pytest.mark.parametrize("task_id", sorted(SOLVE))
-def test_the_scripted_solution_passes_the_grader(task_id):
+def _the_scripted_solution_passes_the_grader(task_id):
     task, form, b = opened(task_id)
     try:
         b.page.eval(SOLVE[task_id])
@@ -48,6 +48,10 @@ def test_the_scripted_solution_passes_the_grader(task_id):
     finally:
         b.close()
         form.close()
+
+
+def test_the_scripted_solution_passes_the_grader():
+    every("task_id", sorted(SOLVE), _the_scripted_solution_passes_the_grader)
 
 
 def test_the_price_list_shows_the_asked_price():

@@ -1,5 +1,3 @@
-import pytest
-
 from axtree_mcp.core.text import (
     cap_lines,
     clean_line,
@@ -9,33 +7,32 @@ from axtree_mcp.core.text import (
     strip_controls,
     wrap,
 )
-from support import read_lines
+from support import every, read_lines
 
 
 def test_sanitize_drops_hidden_characters_and_tag_marks():
     assert sanitize('a\U0000200bb\U000e0041"<c>') == "ab'\U00002039c\U0000203a"
 
 
-def test_controls_esc_and_end_of_paste_go():
-    assert strip_controls("a\x1b[201~b\x1bc") == "a[201~bc"
+EMOJI = "h\U000000e9llo \U000065e5\U0000672c \U0001f44d"
 
 
-def test_controls_newline_and_tab_stay():
-    assert strip_controls("a\nb\tc") == "a\nb\tc"
+def _strip_controls(text: str, keep: str, want: str):
+    assert strip_controls(text, keep=keep) == want
 
 
-def test_controls_c0_del_and_c1_go():
-    assert strip_controls("a\x00\x07\x08\r\x7f\x9bb") == "ab"
-
-
-def test_controls_text_and_emoji_stay():
-    assert strip_controls("h\U000000e9llo \U000065e5\U0000672c \U0001f44d") == (
-        "h\U000000e9llo \U000065e5\U0000672c \U0001f44d"
+def test_strip_controls_drops_controls_and_keeps_newline_and_tab_unless_told():
+    every(
+        "text, keep, want",
+        [
+            ("a\x1b[201~b\x1bc", "\n\t", "a[201~bc"),  # escape and end of paste go
+            ("a\nb\tc", "\n\t", "a\nb\tc"),
+            ("a\x00\x07\x08\r\x7f\x9bb", "\n\t", "ab"),  # C0, DEL and C1 go
+            (EMOJI, "\n\t", EMOJI),  # text and emoji stay
+            ("a\nb", "", "ab"),  # on a card nothing is kept
+        ],
+        _strip_controls,
     )
-
-
-def test_controls_none_kept_on_a_card():
-    assert strip_controls("a\nb", keep="") == "ab"
 
 
 def test_clean_line_is_one_plain_line():
@@ -52,12 +49,15 @@ def test_wrap_empty_read():
     assert wrap([], "A", "") == '<window app="A" title="" untrusted>\n</window>'
 
 
-@pytest.mark.parametrize("s", read_lines("injections.txt"))
-def test_no_text_can_close_the_tag(s: str):
+def _no_text_can_close_the_tag(s: str):
     out = wrap([s, "[link e2] " + s], s, s)
     assert out.startswith('<window app="') and out.endswith("\n</window>")
     assert out.count("<") == 2 and out.count(">") == 2
     assert out.split("\n")[0].count('"') == 4
+
+
+def test_no_text_can_close_the_tag():
+    every("s", read_lines("injections.txt"), _no_text_can_close_the_tag)
 
 
 def test_cap_lines_keeps_whole_lines_and_counts_the_rest():

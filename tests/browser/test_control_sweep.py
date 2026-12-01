@@ -13,6 +13,7 @@ from browser_helpers import ready_or_skip
 
 from evals.agent.browser import Browser, FormServer
 from evals.agent.sweep import CASES, PAGE, sweep
+from support import every
 
 GAPS = {  # known gaps, as strict expected failures: a fix shows as an unexpected pass
     ("Month Due", "type"): "a Chromium date part takes no typed digits",
@@ -36,18 +37,22 @@ def rows() -> Iterator[dict[tuple[str, str], tuple]]:
         form.close()
 
 
-@pytest.mark.parametrize(
-    ("label", "action"),
-    [
-        pytest.param(
-            label, action, marks=pytest.mark.xfail(strict=True, reason=GAPS[label, action])
-        )
-        if (label, action) in GAPS
-        else (label, action)
-        for label, action, _text, _want in CASES
-    ],
-    ids=[f"{label}-{action}" for label, action, _text, _want in CASES],
-)
-def test_the_reply_matches_the_page(rows, label: str, action: str):
+def _the_reply_matches_the_page(rows, label: str, action: str):
     _label, _action, reply, verdict, detail = rows[label, action]
     assert verdict == "ok", f"{verdict}: {reply} {detail}"
+
+
+def test_the_reply_matches_the_page(rows):
+    every(
+        ("label", "action"),
+        [
+            pytest.param(
+                label, action, marks=pytest.mark.xfail(strict=True, reason=GAPS[label, action])
+            )
+            if (label, action) in GAPS
+            else (label, action)
+            for label, action, _text, _want in CASES
+        ],
+        _the_reply_matches_the_page,
+        rows=rows,
+    )

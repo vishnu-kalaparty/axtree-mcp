@@ -8,7 +8,7 @@ from axtree_mcp.core.roles import Role
 from axtree_mcp.policy import Policy
 from axtree_mcp.replies import OUTCOMES
 from axtree_mcp.server import build
-from support import read_lines
+from support import every_async, read_lines
 
 pytestmark = pytest.mark.anyio
 
@@ -137,13 +137,16 @@ async def test_nothing_selected_says_so():
         assert await call(c, "ax_read", mode="selection") == "Nothing is selected."
 
 
-@pytest.mark.parametrize("s", read_lines("injections.txt"))
-async def test_a_selection_cannot_close_the_wrapper(s: str):
+async def _a_selection_cannot_close_the_wrapper(s: str):
     w = world()
     w.fake.selected[w.mail] = s
     async with session(w) as c:
         out = await call(c, "ax_read", mode="selection")
     assert out.count("</window>") == 1 and out.endswith("</window>") and out.count("<") == 2
+
+
+async def test_a_selection_cannot_close_the_wrapper():
+    await every_async("s", read_lines("injections.txt"), _a_selection_cannot_close_the_wrapper)
 
 
 async def test_a_named_app_can_be_read_and_an_unknown_one_is_an_error_text():
@@ -161,8 +164,7 @@ async def test_a_hung_app_never_reads_as_empty():
         )
 
 
-@pytest.mark.parametrize("s", read_lines("injections.txt"))
-async def test_every_injection_survives_the_wrapper_in_every_read_mode(s: str):
+async def _every_injection_survives_the_wrapper_in_every_read_mode(s: str):
     w = world()
     w.fake.change("save", name=s)
     w.fake.change("to", value=s)
@@ -178,6 +180,12 @@ async def test_every_injection_survives_the_wrapper_in_every_read_mode(s: str):
         body = out.split("</window>")[0]
         assert out.count("</window>") == 1 and body.count("<") == 1 and body.startswith("<window")
         assert body.split("\n")[0].count('"') == 4
+
+
+async def test_every_injection_survives_the_wrapper_in_every_read_mode():
+    await every_async(
+        "s", read_lines("injections.txt"), _every_injection_survives_the_wrapper_in_every_read_mode
+    )
 
 
 async def test_a_press_is_done_once_and_the_reply_shows_what_changed():

@@ -1,3 +1,4 @@
+# pyright: reportAttributeAccessIssue=false
 """The ring helper: it starts, draws, exits by itself, and never changes who is in front."""
 
 import os
@@ -61,3 +62,19 @@ def test_the_window_frame_and_the_hit_test_of_a_visible_element(fixture: Fixture
     window = ax.window_frame(getattr(send.key, "el", None))
     assert window is not None and window[2] > send.frame[2] and window[3] > send.frame[3]
     assert fixture.backend.visible(send.key, (-9000.0, -9000.0, 10.0, 10.0)) is False  # off screen
+
+
+def test_the_ring_window_sits_around_the_element_and_lets_clicks_through(fixture: Fixture):
+    import AppKit
+
+    from axtree_mcp.backends.macos import ring
+
+    send = fixture.element("Send")
+    assert send.frame is not None
+    x, y, w, h = send.frame  # from the top left of the main screen, as accessibility gives it
+    win = ring.window_for(x, y, w, h)
+    (wx, wy), (ww, wh) = win.frame()
+    top = AppKit.NSScreen.screens()[0].frame().size.height
+    out = ring.OUT
+    assert (wx, top - wy - wh, ww, wh) == (x - out, y - out, w + 2 * out, h + 2 * out)
+    assert win.ignoresMouseEvents() and not win.canBecomeKeyWindow()

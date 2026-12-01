@@ -5,6 +5,7 @@ from conftest import call, session, world
 
 from axtree_mcp.backends.base import App
 from axtree_mcp.policy import Policy
+from support import every_async
 
 pytestmark = pytest.mark.anyio
 
@@ -41,16 +42,28 @@ async def test_an_installed_app_that_is_allowed_is_opened():
     assert out.startswith("Done: opened Notes.") and len(opened(w)) == 1
 
 
-@pytest.mark.parametrize(
-    "target",
-    ["/Applications/Vault.app", "../Vault", "Vault/../Notes", "..", "a\\b", "~/Vault", "/bin/sh"],
-)
-async def test_a_target_that_is_not_a_bare_name_is_not_sent(target: str):
+async def _a_target_that_is_not_a_bare_name_is_not_sent(target: str):
     w = world()
     installed(w, "Vault", "x.vault")
     async with session(w) as c:
         out = await call(c, "ax_open", target=target)
     assert out == "Not sent: only the bare name of an app can be opened." and opened(w) == []
+
+
+async def test_a_target_that_is_not_a_bare_name_is_not_sent():
+    await every_async(
+        "target",
+        [
+            "/Applications/Vault.app",
+            "../Vault",
+            "Vault/../Notes",
+            "..",
+            "a\\b",
+            "~/Vault",
+            "/bin/sh",
+        ],
+        _a_target_that_is_not_a_bare_name_is_not_sent,
+    )
 
 
 async def test_a_name_that_matches_no_installed_app_is_not_sent():

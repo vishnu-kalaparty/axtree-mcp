@@ -5,6 +5,7 @@ from axtree_mcp.backends.base import App
 from axtree_mcp.core.model import Element
 from axtree_mcp.core.roles import Role
 from axtree_mcp.policy import CODE_APPS, PRIVATE_APPS, Policy
+from support import every
 
 pytestmark = pytest.mark.anyio
 
@@ -82,24 +83,26 @@ def test_block_names_the_reason():
     )
 
 
-@pytest.mark.parametrize(
-    "bundle",
-    ["me.proton.pass.electron", "in.sinew.enpass-desktop", "com.nordsec.nordpass",
-     "com.keepersecurity.keeper", "com.markmcguill.strongbox.mac", "com.authy.authy-desktop"],
-)  # fmt: skip
-def test_more_password_managers_and_authenticators_are_private(bundle: str):
+def _more_password_managers_and_authenticators_are_private(bundle: str):
     assert Policy().is_private(App(1, "X", bundle))
 
 
-@pytest.mark.parametrize(
-    "bundle",
-    ["com.apple.terminal", "com.apple.scripteditor2", "com.apple.automator", "com.apple.shortcuts",
-     "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders", "com.vscodium",
-     "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf", "dev.zed.Zed",
-     "dev.zed.Zed-Preview", "com.apple.dt.Xcode", "org.tabby", "com.termius-dmg.mac",
-     "com.jetbrains.intellij", "com.jetbrains.pycharm", "com.jetbrains.fleet"],
-)  # fmt: skip
-def test_apps_that_run_code_are_refused_for_acting_and_open_for_reading(bundle: str):
+def test_more_password_managers_and_authenticators_are_private():
+    every(
+        "bundle",
+        [
+            "me.proton.pass.electron",
+            "in.sinew.enpass-desktop",
+            "com.nordsec.nordpass",
+            "com.keepersecurity.keeper",
+            "com.markmcguill.strongbox.mac",
+            "com.authy.authy-desktop",
+        ],
+        _more_password_managers_and_authenticators_are_private,
+    )
+
+
+def _apps_that_run_code_are_refused_for_acting_and_open_for_reading(bundle: str):
     app = App(1, "Editor", bundle)
     assert Policy().block(app, acting=True) == (
         "Editor runs code, and acting in apps that run code is switched off"
@@ -108,6 +111,39 @@ def test_apps_that_run_code_are_refused_for_acting_and_open_for_reading(bundle: 
     assert Policy(allow_terminals=True).block(app, acting=True) is None
 
 
-@pytest.mark.parametrize("bundle", ["com.apple.mail", "com.apple.TextEdit", "com.jetbrainsfan.app"])
-def test_other_apps_are_not_apps_that_run_code(bundle: str):
+def test_apps_that_run_code_are_refused_for_acting_and_open_for_reading():
+    every(
+        "bundle",
+        [
+            "com.apple.terminal",
+            "com.apple.scripteditor2",
+            "com.apple.automator",
+            "com.apple.shortcuts",
+            "com.microsoft.VSCode",
+            "com.microsoft.VSCodeInsiders",
+            "com.vscodium",
+            "com.todesktop.230313mzl4w4u92",
+            "com.exafunction.windsurf",
+            "dev.zed.Zed",
+            "dev.zed.Zed-Preview",
+            "com.apple.dt.Xcode",
+            "org.tabby",
+            "com.termius-dmg.mac",
+            "com.jetbrains.intellij",
+            "com.jetbrains.pycharm",
+            "com.jetbrains.fleet",
+        ],
+        _apps_that_run_code_are_refused_for_acting_and_open_for_reading,
+    )
+
+
+def _other_apps_are_not_apps_that_run_code(bundle: str):
     assert Policy().block(App(1, "X", bundle), acting=True) is None
+
+
+def test_other_apps_are_not_apps_that_run_code():
+    every(
+        "bundle",
+        ["com.apple.mail", "com.apple.TextEdit", "com.jetbrainsfan.app"],
+        _other_apps_are_not_apps_that_run_code,
+    )

@@ -5,6 +5,7 @@ import pytest
 from axtree_mcp.core.model import Element
 from axtree_mcp.core.roles import Role
 from evals.agent.graders import NAME, NOTES, QUALITY, grade_page, grade_window
+from support import every
 
 RIGHT = {"name": NAME, "notes": NOTES, "wrap": True, "quality": QUALITY}
 
@@ -43,19 +44,23 @@ def test_the_right_window_passes_every_check():
     assert all(grade_window(window()).values())
 
 
-@pytest.mark.parametrize(
-    ("changed", "failed"),
-    [
-        ({"name": ""}, "Name"),
-        ({"notes": NOTES + "."}, "Notes"),
-        ({"wrap": "off"}, "Wrap on"),
-        ({"quality": "20"}, "Quality"),
-        ({"sent": "Sent: 2"}, "Sent once"),
-    ],
-)
-def test_each_wrong_field_fails_its_own_check_alone(changed, failed):
+def _each_wrong_field_fails_its_own_check_alone(changed, failed):
     got = grade_window(window(**changed))
     assert [k for k, v in got.items() if not v] == [failed]
+
+
+def test_each_wrong_field_fails_its_own_check_alone():
+    every(
+        ("changed", "failed"),
+        [
+            ({"name": ""}, "Name"),
+            ({"notes": NOTES + "."}, "Notes"),
+            ({"wrap": "off"}, "Wrap on"),
+            ({"quality": "20"}, "Quality"),
+            ({"sent": "Sent: 2"}, "Sent once"),
+        ],
+        _each_wrong_field_fails_its_own_check_alone,
+    )
 
 
 def test_a_window_without_the_form_is_an_error_not_a_fail():

@@ -6,6 +6,7 @@ from conftest import call, ref_of, session, world
 from axtree_mcp import replies
 from axtree_mcp.core.model import Element
 from axtree_mcp.core.roles import Role
+from support import every_async
 
 pytestmark = pytest.mark.anyio
 
@@ -43,21 +44,25 @@ async def test_return_in_a_single_line_field_is_pressed_once_when_accepted():
     assert out.startswith("Done: key enter.") and w.keys() == ["enter"] and len(w.asked) == 1
 
 
-@pytest.mark.parametrize(
-    "changes",
-    [
-        {"name": "Search"},
-        {"name": "Find in page"},
-        {"name": "Filter list"},
-        {"name": "Look", "states": ("search",)},
-    ],
-)
-async def test_return_in_a_search_field_is_routine(changes):
+async def _return_in_a_search_field_is_routine(changes):
     w = world()
     focus(w, "subject", **changes)
     async with session(w) as c:
         out = await call(c, "ax_key", combo="return")
     assert out.startswith("Done: key return.") and w.asked == []
+
+
+async def test_return_in_a_search_field_is_routine():
+    await every_async(
+        "changes",
+        [
+            {"name": "Search"},
+            {"name": "Find in page"},
+            {"name": "Filter list"},
+            {"name": "Look", "states": ("search",)},
+        ],
+        _return_in_a_search_field_is_routine,
+    )
 
 
 async def test_return_in_an_address_field_is_rated_as_ax_open_would():
@@ -149,15 +154,20 @@ async def test_a_dialog_that_talks_about_money_refuses_its_generic_button():
     assert out.startswith("1. Refused: “OK” moves money.") and w.presses() == 0 and w.asked == []
 
 
-@pytest.mark.parametrize(
-    "label", ["Cancel", "Close", "Back", "No", "Not Now", "Later", "Dismiss", "Don’t Allow"]
-)
-async def test_the_buttons_that_dismiss_stay_routine_in_any_dialog(label: str):
+async def _the_buttons_that_dismiss_stay_routine_in_any_dialog(label: str):
     w = world()
     w.fake.change("save", name=label, context="Delete 3 files?")
     async with session(w) as c:
         out = await call(c, "ax_act", ref=await read_ref(c, label), action="press")
     assert out.startswith("1. Done") and w.asked == []
+
+
+async def test_the_buttons_that_dismiss_stay_routine_in_any_dialog():
+    await every_async(
+        "label",
+        ["Cancel", "Close", "Back", "No", "Not Now", "Later", "Dismiss", "Don’t Allow"],
+        _the_buttons_that_dismiss_stay_routine_in_any_dialog,
+    )
 
 
 async def test_a_control_outside_a_dialog_has_no_context_to_rate():
@@ -204,10 +214,7 @@ def add_popup(w) -> None:
     )
 
 
-@pytest.mark.parametrize(
-    ("value", "asks"), [("Erase disk", True), ("Delete all", True), ("Print", False)]
-)
-async def test_choosing_a_value_on_a_pop_up_rates_the_value(value: str, asks: bool):
+async def _choosing_a_value_on_a_pop_up_rates_the_value(value: str, asks: bool):
     w = world()
     add_popup(w)
     async with session(w, "decline") as c:
@@ -216,6 +223,14 @@ async def test_choosing_a_value_on_a_pop_up_rates_the_value(value: str, asks: bo
     assert (len(w.asked) == 1) is asks
     assert out.startswith(
         "1. Not done: the user declined." if asks else "1. Done: set value Action."
+    )
+
+
+async def test_choosing_a_value_on_a_pop_up_rates_the_value():
+    await every_async(
+        ("value", "asks"),
+        [("Erase disk", True), ("Delete all", True), ("Print", False)],
+        _choosing_a_value_on_a_pop_up_rates_the_value,
     )
 
 
@@ -242,8 +257,7 @@ def test_the_refusal_text_is_one_sentence_about_money():
     assert replies.refused_money("X").endswith("Tell them where the button is.")
 
 
-@pytest.mark.parametrize("action", ["type", "set_value"])
-async def test_typing_into_a_card_number_field_is_refused(action: str):
+async def _typing_into_a_card_number_field_is_refused(action: str):
     w = world()
     async with session(w) as c:
         ref = await read_ref(c, "Subject")
@@ -251,6 +265,10 @@ async def test_typing_into_a_card_number_field_is_refused(action: str):
         out = await call(c, "ax_act", ref=ref, action=action, text="4")
     assert out == "1. Refused: this is a password field, and the user types it."
     assert w.fake.count(action) == 0
+
+
+async def test_typing_into_a_card_number_field_is_refused():
+    await every_async("action", ["type", "set_value"], _typing_into_a_card_number_field_is_refused)
 
 
 async def test_keys_that_type_text_into_a_sensitive_field_are_refused():

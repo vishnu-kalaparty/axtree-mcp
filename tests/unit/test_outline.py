@@ -1,12 +1,10 @@
 import itertools
 
-import pytest
-
 from axtree_mcp.core.model import Element
 from axtree_mcp.core.outline import _says_it_all, outline
 from axtree_mcp.core.refs import RefTable
 from axtree_mcp.core.roles import Role
-from support import FIXTURES, load_tree
+from support import FIXTURES, every, load_tree
 
 _keys = itertools.count(1)
 
@@ -24,17 +22,21 @@ def expected(name: str) -> list[str]:
     return (FIXTURES / "trees" / name).read_text(encoding="utf-8").splitlines()
 
 
-@pytest.mark.parametrize(
-    ("tree", "text", "file"),
-    [
-        ("form", False, "form.outline.txt"),
-        ("form", True, "form.text.txt"),
-        ("page", False, "page.outline.txt"),
-    ],
-)
-def test_saved_trees_become_the_expected_lines(tree: str, text: bool, file: str):
+def _saved_trees_become_the_expected_lines(tree: str, text: bool, file: str):
     root = load_tree(tree)
     assert outline(root, RefTable(), root.frame, text).lines == expected(file)
+
+
+def test_saved_trees_become_the_expected_lines():
+    every(
+        ("tree", "text", "file"),
+        [
+            ("form", False, "form.outline.txt"),
+            ("form", True, "form.text.txt"),
+            ("page", False, "page.outline.txt"),
+        ],
+        _saved_trees_become_the_expected_lines,
+    )
 
 
 def test_what_was_left_out_is_counted():
@@ -249,13 +251,20 @@ def test_menu_items_are_lines_of_kind_item_with_their_states_and_no_separators()
     ]
 
 
-@pytest.mark.parametrize("label", ["Card number", "CVV", "One-time code", "IBAN"])
-def test_a_sensitive_field_is_never_read_in_either_mode(label: str):
+def _a_sensitive_field_is_never_read_in_either_mode(label: str):
     field = el(Role.FIELD, label, value="4111111111111111")
     for text in (False, True):
         result = outline(el(Role.WINDOW, "", field), RefTable(), None, text)
         assert result.lines == [f"[secure field] {label} (not read; the user types it)"]
         assert "4111" not in "".join(result.lines)
+
+
+def test_a_sensitive_field_is_never_read_in_either_mode():
+    every(
+        "label",
+        ["Card number", "CVV", "One-time code", "IBAN"],
+        _a_sensitive_field_is_never_read_in_either_mode,
+    )
 
 
 def test_a_field_with_a_sensitive_tooltip_is_secure_too():

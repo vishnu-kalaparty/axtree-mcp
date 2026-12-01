@@ -3,6 +3,8 @@
 import pytest
 from conftest import call, session, world
 
+from support import every_async
+
 pytestmark = pytest.mark.anyio
 
 DELETE_REASON = "Asked because Delete on a selection may delete it."
@@ -14,8 +16,7 @@ def focus(w, key: str) -> None:
     w.fake.change(key, states=frozenset({*w.fake.alive(key).states, "focused"}))
 
 
-@pytest.mark.parametrize("name", ["delete", "backspace", "forwarddelete"])
-async def test_a_bare_delete_in_a_field_is_routine(name: str):
+async def _a_bare_delete_in_a_field_is_routine(name: str):
     w = world()
     focus(w, "subject")
     async with session(w) as c:
@@ -23,8 +24,13 @@ async def test_a_bare_delete_in_a_field_is_routine(name: str):
     assert out.startswith(f"Done: key {name}.") and w.asked == []
 
 
-@pytest.mark.parametrize("name", ["delete", "backspace", "forwarddelete"])
-async def test_a_bare_delete_on_anything_else_asks(name: str):
+async def test_a_bare_delete_in_a_field_is_routine():
+    await every_async(
+        "name", ["delete", "backspace", "forwarddelete"], _a_bare_delete_in_a_field_is_routine
+    )
+
+
+async def _a_bare_delete_on_anything_else_asks(name: str):
     w = world()
     focus(w, "save")  # a button, as a list or a row would be
     async with session(w, "decline") as c:
@@ -33,21 +39,33 @@ async def test_a_bare_delete_on_anything_else_asks(name: str):
     assert w.asked[0].message.endswith(DELETE_REASON)
 
 
-@pytest.mark.parametrize("name", ["delete", "backspace"])
-async def test_a_bare_delete_with_no_readable_focus_asks(name: str):
+async def test_a_bare_delete_on_anything_else_asks():
+    await every_async(
+        "name", ["delete", "backspace", "forwarddelete"], _a_bare_delete_on_anything_else_asks
+    )
+
+
+async def _a_bare_delete_with_no_readable_focus_asks(name: str):
     w = world()
     async with session(w, "decline") as c:
         await call(c, "ax_key", combo=name)
     assert w.asked[0].message.endswith(DELETE_REASON) and w.keys() == []
 
 
-@pytest.mark.parametrize("combo", ["x", "X", "shift+x", "1", "/"])
-async def test_a_single_key_outside_a_field_asks(combo: str):
+async def test_a_bare_delete_with_no_readable_focus_asks():
+    await every_async("name", ["delete", "backspace"], _a_bare_delete_with_no_readable_focus_asks)
+
+
+async def _a_single_key_outside_a_field_asks(combo: str):
     w = world()
     focus(w, "save")
     async with session(w, "decline") as c:
         await call(c, "ax_key", combo=combo)
     assert w.asked[0].message.endswith(KEY_REASON) and w.keys() == []
+
+
+async def test_a_single_key_outside_a_field_asks():
+    await every_async("combo", ["x", "X", "shift+x", "1", "/"], _a_single_key_outside_a_field_asks)
 
 
 async def test_a_single_key_with_no_readable_focus_asks():
@@ -57,8 +75,7 @@ async def test_a_single_key_with_no_readable_focus_asks():
     assert w.asked[0].message.endswith(KEY_REASON)
 
 
-@pytest.mark.parametrize("combo", ["x", "shift+x"])
-async def test_a_single_key_in_a_field_is_just_typing(combo: str):
+async def _a_single_key_in_a_field_is_just_typing(combo: str):
     w = world()
     focus(w, "subject")
     async with session(w) as c:
@@ -66,13 +83,24 @@ async def test_a_single_key_in_a_field_is_just_typing(combo: str):
     assert out.startswith("Done") and w.asked == []
 
 
-@pytest.mark.parametrize("combo", ["cmd+x", "ctrl+a", "opt+x", "tab", "escape", "cmd+s"])
-async def test_other_keys_are_not_asked_about(combo: str):
+async def test_a_single_key_in_a_field_is_just_typing():
+    await every_async("combo", ["x", "shift+x"], _a_single_key_in_a_field_is_just_typing)
+
+
+async def _other_keys_are_not_asked_about(combo: str):
     w = world()
     focus(w, "save")
     async with session(w) as c:
         out = await call(c, "ax_key", combo=combo)
     assert out.startswith("Done") and w.asked == []
+
+
+async def test_other_keys_are_not_asked_about():
+    await every_async(
+        "combo",
+        ["cmd+x", "ctrl+a", "opt+x", "tab", "escape", "cmd+s"],
+        _other_keys_are_not_asked_about,
+    )
 
 
 async def test_a_paste_always_asks_and_names_the_focused_field():

@@ -62,6 +62,10 @@ In the fixture files, write invisible and look-alike characters as escapes, `\uX
 
 Add the row first and see the test fail, then change the rule.
 
+A table is one test: `every` (or `every_async`) in `tests/support.py` runs the check on each row and fails
+once, listing every row that broke. A row wrapped in `pytest.param(..., marks=pytest.mark.xfail(...))` is a
+known gap: it must keep failing, and the test says so when it starts to pass.
+
 ## Style
 
 - Lines are at most 100 characters. `ruff format` sets the rest.

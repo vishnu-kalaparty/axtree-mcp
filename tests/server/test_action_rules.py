@@ -1,10 +1,13 @@
 """What a press, a drag, type and set_value may and may not be used for."""
 
+import itertools
+
 import pytest
 from conftest import call, ref_of, session, world
 
 from axtree_mcp.core.model import Element
 from axtree_mcp.core.roles import Role
+from support import every_async
 
 pytestmark = pytest.mark.anyio
 
@@ -75,13 +78,18 @@ async def test_a_double_click_on_a_money_control_is_refused_before_any_click():
 # H2: type goes only into a field
 
 
-@pytest.mark.parametrize("label", ["Save", "Wrap", "Send"])
-async def test_type_on_a_control_that_is_not_a_field_is_not_sent(label: str):
+async def _type_on_a_control_that_is_not_a_field_is_not_sent(label: str):
     w = world()
     async with session(w) as c:
         out = await call(c, "ax_act", ref=await ref(c, label), action="type", text=" ")
     assert out.startswith("1. Not sent: type goes only into a text field")
     assert w.fake.count("type") == 0 and w.presses() == 0 and w.asked == []
+
+
+async def test_type_on_a_control_that_is_not_a_field_is_not_sent():
+    await every_async(
+        "label", ["Save", "Wrap", "Send"], _type_on_a_control_that_is_not_a_field_is_not_sent
+    )
 
 
 async def test_type_on_a_link_is_not_sent():
@@ -95,15 +103,20 @@ async def test_type_on_a_link_is_not_sent():
 # H3: control characters
 
 
-@pytest.mark.parametrize(
-    "bad", ["\r", "\x00", "a\x07b", "\x1b[201~", "\x7f", "\u0085", " ", " ", "\t", "hi\nthere"]
-)
-@pytest.mark.parametrize("action", ["type", "set_value"])
-async def test_control_characters_are_not_typed_or_set(action: str, bad: str):
+async def _control_characters_are_not_typed_or_set(action: str, bad: str):
     w = world()
     async with session(w) as c:
         out = await call(c, "ax_act", ref=await ref(c, "Subject"), action=action, text=bad)
     assert out.startswith("1. Not ") and w.fake.count(action) == 0
+
+
+async def test_control_characters_are_not_typed_or_set():
+    bad = ["\r", "\x00", "a\x07b", "\x1b[201~", "\x7f", "\u0085", " ", " ", "\t", "hi\nthere"]
+    await every_async(
+        "action, bad",
+        itertools.product(["type", "set_value"], bad),
+        _control_characters_are_not_typed_or_set,
+    )
 
 
 async def test_a_newline_goes_into_a_multi_line_field_that_is_not_a_composer_only_when_typed():
@@ -128,8 +141,7 @@ async def test_ordinary_text_with_accents_and_emoji_goes():
 # H12: the text argument is capped
 
 
-@pytest.mark.parametrize("action", ["type", "set_value"])
-async def test_text_above_4000_characters_is_refused(action: str):
+async def _text_above_4000_characters_is_refused(action: str):
     w = world()
     async with session(w) as c:
         ok = await call(c, "ax_act", ref=await ref(c, "Subject"), action=action, text="x" * 4000)
@@ -137,3 +149,7 @@ async def test_text_above_4000_characters_is_refused(action: str):
     assert (
         ok.startswith("1. Done") and big == "1. Not sent: the text is longer than 4,000 characters."
     )
+
+
+async def test_text_above_4000_characters_is_refused():
+    await every_async("action", ["type", "set_value"], _text_above_4000_characters_is_refused)

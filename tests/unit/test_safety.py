@@ -1,5 +1,3 @@
-import pytest
-
 from axtree_mcp.core.safety import (
     MONEY_REFUSAL,
     SAFE_LABELS,
@@ -14,14 +12,17 @@ from axtree_mcp.core.safety import (
     rate_context,
     rate_texts,
 )
-from support import read_csv
+from support import every, read_csv
 
 KINDS = {"ask": Ask, "refuse": Refuse, "routine": Routine}
 
 
-@pytest.mark.parametrize(("label", "answer"), read_csv("labels.csv"))
-def test_label_gets_its_answer(label: str, answer: str):
+def _label_gets_its_answer(label: str, answer: str):
     assert isinstance(rate(label), KINDS[answer])
+
+
+def test_label_gets_its_answer():
+    every(("label", "answer"), read_csv("labels.csv"), _label_gets_its_answer)
 
 
 def test_a_label_with_the_word_far_to_the_right_still_asks():
@@ -116,18 +117,42 @@ def test_a_price_is_money_and_the_reason_says_what_was_read():
     assert rate("Page 4") == Routine() and rate("4.99 stars") == Routine()
 
 
-@pytest.mark.parametrize(
-    "label",
-    ["Card number", "CVV", "cvc", "Security Code", "Expiry", "SSN", "Social Security number",
-     "Passport", "IBAN", "Routing number", "Account number", "PIN", "One-time code",
-     "Verification code", "OTP", "Enter your PIN"],
-)  # fmt: skip
-def test_fields_that_ask_for_these_are_sensitive(label: str):
+def _fields_that_ask_for_these_are_sensitive(label: str):
     assert is_sensitive([label])
 
 
-@pytest.mark.parametrize(
-    "label", ["Name", "Opinion", "Spinning", "Description", "Pinterest", "Notes"]
-)
-def test_other_fields_are_not(label: str):
+def test_fields_that_ask_for_these_are_sensitive():
+    every(
+        "label",
+        [
+            "Card number",
+            "CVV",
+            "cvc",
+            "Security Code",
+            "Expiry",
+            "SSN",
+            "Social Security number",
+            "Passport",
+            "IBAN",
+            "Routing number",
+            "Account number",
+            "PIN",
+            "One-time code",
+            "Verification code",
+            "OTP",
+            "Enter your PIN",
+        ],
+        _fields_that_ask_for_these_are_sensitive,
+    )
+
+
+def _other_fields_are_not(label: str):
     assert not is_sensitive([label])
+
+
+def test_other_fields_are_not():
+    every(
+        "label",
+        ["Name", "Opinion", "Spinning", "Description", "Pinterest", "Notes"],
+        _other_fields_are_not,
+    )
