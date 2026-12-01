@@ -1,6 +1,6 @@
 # Token table, tier 1
 
-Measured 2026-11-27 at commit edb2811, on darwin, Python 3.12.11. No model was involved.
+Measured 2026-11-30 at commit 4f9a730, on darwin, Python 3.12.11. No model was involved.
 
 Each cell is `characters / estimated tokens`. The estimate is characters / 4 and is an
 estimate, not a count from a tokenizer. The screenshot column is the published rule
@@ -29,12 +29,8 @@ behind it. The web-table window has no press.
 
 ## Tool list
 
-The instructions and the tool definitions, which a client loads once per session: 6,144 / ~1,536
-(characters / estimated tokens), counted on 2026-11-29.
-
-The table above was measured before the latest changes to the replies and the tool list. It is
-measured again at the release commit.
+The instructions and the tool definitions, which a client loads once per session: 6,144 / ~1,536 (characters / estimated tokens).
 
 ## Read time, live
 
-- whole fixture window (native controls, 500-row table, web page): 28 ms median, 26-31 ms
+- whole fixture window (native controls, 500-row table, web page): 35 ms median, 34-59 ms
