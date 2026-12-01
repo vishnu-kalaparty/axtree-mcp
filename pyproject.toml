@@ -51,7 +51,7 @@ ignore = ["SIM905"]  # word lists read better as one string
 known-first-party = ["axtree_mcp", "support"]
 
 [tool.pyright]
-include = ["src", "tests"]
+include = ["src", "tests", "scripts"]
 ignore = ["tests/fixture_app"]  # pyobjc has no type stubs
 extraPaths = ["tests"]
 pythonVersion = "3.11"

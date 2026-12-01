@@ -130,6 +130,39 @@ def test_settle_reports_a_change_after_an_action():
     assert fake.settle(pid, 1.0) is Settle.STILL_CHANGING
 
 
+def test_settle_follows_the_clock_of_the_fake():
+    fake, pid = screen()
+    assert fake.settle(pid, 2.0, wait=True) is Settle.NO_CHANGE
+    assert 2.0 <= fake.now < 2.1  # a wait with nothing to see lasts the whole time
+    fake.notices.append(fake.now + 0.5)
+    assert fake.settle(pid, 2.0, wait=True) is Settle.CHANGED
+
+
+def test_alive_has_no_children_but_the_text_inside_them():
+    fake, _ = screen()
+    inner = Element(Role.TEXT, "", value="Go")
+    fake._windows[100].root.children.append(Element(Role.BUTTON, "", children=[inner], key="kid"))
+    live = get(fake, "kid")
+    assert live.children == [] and live.name == "Go" and live.texts == ("Go",)
+
+
+def test_visible_uses_the_frame_and_the_window():
+    fake, _ = screen()
+    root = fake._windows[100].root
+    root.children.append(Element(Role.BUTTON, "In", key="in", frame=(10, 10, 20, 20)))
+    root.children.append(Element(Role.BUTTON, "Out", key="out", frame=(10, 5000, 20, 20)))
+    assert fake.visible("in", (10, 10, 20, 20)) and not fake.visible("out", (10, 5000, 20, 20))
+    fake.behind["in"] = 100
+    assert not fake.visible("in", (10, 10, 20, 20))
+
+
+def test_apps_can_change_between_calls():
+    fake, _ = screen()
+    fake.launch_after(2, "Later", Element(Role.WINDOW))
+    assert [a.name for a in fake.apps()] == ["Notes"]
+    assert [a.name for a in fake.apps()] == ["Notes", "Later"]
+
+
 def test_capture_gives_png_bytes_and_permission_can_be_withdrawn():
     fake, pid = screen()
     assert fake.capture(pid).startswith(b"\x89PNG")

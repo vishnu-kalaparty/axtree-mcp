@@ -4,8 +4,8 @@
 Every attribute comes back as a value, ABSENT (the element has none) or Failed (the call for it
 failed). A failure is never turned into an empty string."""
 
-import contextlib
-from collections.abc import Iterator, Sequence
+import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -29,7 +29,7 @@ NOT_DONE = {
     NOT_IMPLEMENTED, API_DISABLED,
 }  # fmt: skip
 
-TIMEOUT = 1.0  # seconds one call may take, for the length of a read or an action
+TIMEOUT = 1.0  # seconds one call may take
 
 
 class Absent:
@@ -116,16 +116,10 @@ def number(slot: Slot) -> float | None:
     return float(slot) if _is(slot, CF.CFNumberGetTypeID()) else None
 
 
-@contextlib.contextmanager
-def timeout(seconds: float = TIMEOUT) -> Iterator[None]:
-    """A limit on how long any call may take, set system-wide (a limit on one app does not cover
-    its elements), and put back afterwards."""
-    system = AS.AXUIElementCreateSystemWide()
-    AS.AXUIElementSetMessagingTimeout(system, seconds)
-    try:
-        yield
-    finally:
-        AS.AXUIElementSetMessagingTimeout(system, 0)
+def limit_calls(seconds: float = TIMEOUT) -> None:
+    """A limit on how long any call may take, set once for the run. It is system-wide, because a
+    limit on one app does not cover its elements."""
+    AS.AXUIElementSetMessagingTimeout(AS.AXUIElementCreateSystemWide(), seconds)
 
 
 def app_element(pid: int) -> Any:
@@ -166,19 +160,38 @@ def perform(el: Any, action: str) -> int:
     return AS.AXUIElementPerformAction(el, action)
 
 
+HIT_TRIES, HIT_GAP = 3, 0.15  # a browser's first hit-test answer is coarse, the next precise
+
+
 def hit_is(at: tuple[float, float], el: Any) -> bool:
-    """Whether the element at a point on the screen is `el` or something inside it."""
-    err, hit = AS.AXUIElementCopyElementAtPosition(
-        AS.AXUIElementCreateSystemWide(), at[0], at[1], None
-    )
-    cur: Any = hit if err == OK else None
-    for _ in range(12):
-        if cur is None or isinstance(cur, Failed | Absent):
+    """Whether the element at a point on the screen is `el` or something inside it. A miss inside
+    the same app is asked again; another app at that point is a plain no."""
+    want = pid_of(el)
+    for attempt in range(HIT_TRIES):
+        err, hit = AS.AXUIElementCopyElementAtPosition(
+            AS.AXUIElementCreateSystemWide(), at[0], at[1], None
+        )
+        cur: Any = hit if err == OK else None
+        if cur is None or pid_of(cur) != want:
             return False
-        if CFEqual(cur, el):
-            return True
-        cur = attr(cur, "AXParent")
+        for _ in range(12):
+            if cur is None or isinstance(cur, Failed | Absent):
+                break
+            if CFEqual(cur, el):
+                return True
+            cur = attr(cur, "AXParent")
+        if attempt < HIT_TRIES - 1:
+            time.sleep(HIT_GAP)
     return False
+
+
+def window_frame(el: Any) -> tuple[float, float, float, float] | None:
+    """The frame of the window that holds an element, or None when it cannot be read."""
+    win = attr(el, "AXWindow")
+    if win is None or isinstance(win, Failed | Absent):
+        return None
+    p, s = point(attr(win, "AXPosition")), size(attr(win, "AXSize"))
+    return (p[0], p[1], s[0], s[1]) if p and s else None
 
 
 def pid_of(el: Any) -> int | None:

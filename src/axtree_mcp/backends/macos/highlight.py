@@ -11,7 +11,9 @@ READY = 4.0  # seconds to wait for the helper to say it is drawn
 _running: list[subprocess.Popen[str]] = []
 
 
-def start(frame: Frame, seconds: float) -> subprocess.Popen[str] | None:
+def start(
+    frame: Frame, seconds: float, window: Frame | None = None
+) -> subprocess.Popen[str] | None:
     """Start the helper; None when it did not come up (it is stopped, nothing is left behind)."""
     for old in [p for p in _running if p.poll() is not None]:  # reap what has finished
         _running.remove(old)
@@ -22,7 +24,7 @@ def start(frame: Frame, seconds: float) -> subprocess.Popen[str] | None:
                 sys.executable,
                 "-m",
                 "axtree_mcp.backends.macos.ring",
-                *map(str, (x, y, w, h, seconds)),
+                *map(str, (x, y, w, h, seconds, *(window or ()))),
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,

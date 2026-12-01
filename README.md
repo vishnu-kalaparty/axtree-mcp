@@ -2,9 +2,9 @@
 
 <!-- mcp-name: io.github.vishnu-kalaparty/axtree-mcp -->
 
-axtree-mcp is an MCP server that lets an AI agent read and use the apps on your Mac through the accessibility tree, the text description of a window that screen readers use. It asks you before a press that sends, deletes or installs. It refuses to press anything that pays and it never reads or types a password. The model has no way to switch those rules off.
+axtree-mcp is an MCP server that lets an AI agent read and use the apps on your Mac through the accessibility tree, the text description of a window that screen readers use. It asks you before a press that sends, deletes or installs. It refuses to press anything that pays and it never reads or types a password. The model has no way to switch those rules off. Only you can, with `--confirm none`, which turns the questions off and keeps the refusals.
 
-This is an early version. It runs on macOS only and is not on PyPI yet.
+This is an early version. It runs on macOS only. A version tag publishes the package to PyPI and the MCP Registry; until the first one, run it from a clone as shown below.
 
 ## What the model sees
 
@@ -64,25 +64,17 @@ No tool takes a "confirmed" argument. If your client cannot show a question, the
 
 ## What a read costs
 
-These numbers come from the project's own small test window, measured on 2026-11-27. Text sizes are characters divided by four, which is an estimate and not a tokenizer count. The screenshot column is Anthropic's published rule for image size, not a measurement.
-
-| Window | Screenshot | Outline | Text | Reply after one press |
-|---|---|---|---|---|
-| A form | 1,568 | about 68 | about 75 | about 25 |
-| A 500-row table | 1,050 | about 81 | about 85 | about 26 |
-| A web article | 1,540 | about 37 | about 58 | about 27 |
-
-`evals/tokens/RESULTS.md` has the full table and how to reproduce it. `evals/tokens/measure.py --live` prints the same row for the window in front of you.
+A read of a small window is tens of tokens where a screenshot is over a thousand, and a reply after one press is about the same size as a line or two. [`evals/tokens/RESULTS.md`](evals/tokens/RESULTS.md) has the table, with both screenshot sizes, the size of the tool list and how each number was obtained. `evals/tokens/measure.py --live` prints a row for the window in front of you.
 
 ## Tools
 
 | Tool | Does |
 |---|---|
-| `ax_read` | Reads one window as text: an outline to act on, the text to answer from, the menu bar, or the selection. `find` searches it. |
+| `ax_read` | Reads one window as text: an outline to act on, the text to answer from, the menu bar, or the selection. `find` searches it, text included. |
 | `ax_act` | Acts on an element by name: press, type, focus, set a value, scroll to it, right click, double click, show. Up to 12 steps in one call. |
-| `ax_key` | Presses a key or shortcut |
-| `ax_open` | Opens an app by name or a web address, then reads it |
-| `ax_capture` | A picture of one window, for a canvas or a chart. Asked each time. |
+| `ax_key` | Presses a key or shortcut, in the app you name or the one used last |
+| `ax_open` | Opens an app by name or a web address, then reads it. An address whose site has an installed app of that name opens in the app, unless `web` is set. |
+| `ax_capture` | A picture of one window, for a canvas or a chart. Asked each time, unless `--confirm none`. |
 
 ## Run it
 
@@ -106,7 +98,7 @@ macOS gives the Accessibility permission to the app that launches the server, wh
 | `--allow-terminals` | Allows acting in terminals, script tools and code editors |
 | `--no-capture` | Removes `ax_capture` |
 | `--no-browser-wake` | Never turns on a browser's accessibility mode |
-| `--quiet-when-running BUNDLE_ID` | Does not bring your terminal forward for a question while that app is running |
+| `--quiet-when-running BUNDLE_ID` | While that app is running, brings your terminal forward for a question only after 20 seconds |
 
 ## Browsers
 

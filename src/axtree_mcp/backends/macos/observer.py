@@ -60,14 +60,15 @@ class Observer:
         self._stop = True
 
 
-def settle(observer: Observer, t0: float, timeout: float) -> Settle:
-    """Wait for the app to settle after an action that began at `t0` (time.monotonic)."""
+def settle(observer: Observer, t0: float, timeout: float, first: float = 0.15) -> Settle:
+    """Wait for the app to settle after an action that began at `t0` (time.monotonic). With no
+    notice within `first` seconds, nothing changed."""
     if not observer.ok:  # no notices to go by: wait a little and let the caller read again
         time.sleep(min(timeout, 0.25))
         return Settle.CHANGED
     while True:
         now = time.monotonic() - t0
-        verdict = decide(observer.since(t0), now, timeout)
+        verdict = decide(observer.since(t0), now, timeout, first)
         if verdict is not None:
             return verdict
         time.sleep(0.02)

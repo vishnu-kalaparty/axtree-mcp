@@ -14,14 +14,15 @@ from axtree_mcp.backends.base import App, Backend, Snapshot, Unresponsive
 from axtree_mcp.core import fold
 from axtree_mcp.core.diff import Unchanged, after_action, compare
 from axtree_mcp.core.menu import keep
-from axtree_mcp.core.model import Frame
+from axtree_mcp.core.model import Element
 from axtree_mcp.core.outline import has_page, outline
-from axtree_mcp.core.refs import RefTable
-from axtree_mcp.core.text import wrap
+from axtree_mcp.core.refs import Ref, RefError, RefTable
+from axtree_mcp.core.text import cap_lines, wrap
 from axtree_mcp.policy import Policy
 
 Mode = Literal["outline", "text"]
 SELECTION_LIMIT = 4000
+REPLY_LIMIT = 20_000  # characters of one text-mode reply
 LATE = 20.0  # seconds the user has before the host app comes forward, when it is held back
 
 
@@ -78,8 +79,24 @@ class State:
     def app(self, pid: int) -> App | None:
         return next((a for a in self.backend.apps() if a.pid == pid), None)
 
+    def target(self, name: str) -> tuple[Ref, App] | str:
+        """The element a name stands for and its app; or the reply that says why not. A name the
+        server does not know (after a restart, a /clear) also forgets what the model was shown, so
+        the next read is whole."""
+        try:
+            ref = self.refs.resolve(name)
+        except RefError:
+            self.last.clear()
+            picked = self.pick(None)
+            return replies.unknown(name, picked.name if isinstance(picked, App) else None)
+        app = self.app(ref.pid)
+        return (ref, app) if app else replies.not_running(name)
+
     def pick(self, name: str | None) -> App | str:
         """The named app, or the one the user used last before this server's host; or a reason."""
+        if not self.backend.permission():
+            host = self.backend.host_app()
+            return replies.no_grant(host.name if host else None)
         apps = self.backend.apps()
         if name:
             found = [a for a in apps if name.lower() in (a.name.lower(), a.bundle_id.lower())]
@@ -93,9 +110,14 @@ class State:
         notes: list[str] = []
         if not has_page(snap.root) and self.backend.chromium_based(app.pid):
             snap, notes = self._wake(app, snap)
-        if find:
+        if find:  # the whole tree, as outline and as text; a line holds every word
             out = outline(snap.root, self.refs, None, False, app.pid)
-            hits = [x for x in out.lines if find.casefold() in x.casefold()]
+            body = outline(snap.root, self.refs, None, True, app.pid, whole=True)
+            words = find.casefold().split()
+            hits = [
+                x for x in dict.fromkeys(out.lines + body.lines)
+                if all(w in x.casefold() for w in words)
+            ]  # fmt: skip
             return Read(app, snap.title, hits, out.omitted, snap.skipped, snap.truncated, notes)
         # one snapshot, rendered both ways, so an action's reply can say what changed in either
         o = outline(snap.root, self.refs, snap.frame, False, app.pid)
@@ -137,8 +159,10 @@ class State:
             diff = compare(self.last.get((app.pid, mode)), r.lines)
             self.last[(app.pid, mode)] = r.lines
             if isinstance(diff, Unchanged):
-                return replies.UNCHANGED
+                return replies.unchanged(app.name, r.title)
             lines = diff.lines
+        if mode == "text":
+            lines = cap_lines(lines, REPLY_LIMIT)
         return self._wrap(r, lines, find=bool(find))
 
     def _wake(self, app: App, snap: Snapshot) -> tuple[Snapshot, list[str]]:
@@ -199,18 +223,29 @@ class State:
     def clear_typed(self, app: App) -> None:
         self._typed.pop(app.pid, None)
 
-    def ring(self, frame: Frame | None, seconds: float = 3.0) -> bool:
-        """Ring a frame on screen. A helper that cannot start never fails the action."""
-        if frame is None:
-            return False
+    def ring(
+        self, el: Element | None, app: App, bring: bool = False, seconds: float = 3.0
+    ) -> Literal["ringed", "behind", "failed"]:
+        """Ring an element, but only where the user can see it. When another window covers it,
+        `bring` first brings its app forward and looks again; without it nothing moves and
+        nothing is drawn. A helper that cannot start never fails the action."""
+        if el is None or el.frame is None:
+            return "failed"
         try:
-            return self.backend.highlight(frame, seconds)
+            if not self.backend.visible(el.key, el.frame):
+                shown = bring and self.bring_front(app)[0]
+                if not (shown and self.backend.visible(el.key, el.frame)):
+                    return "behind"
+            return "ringed" if self.backend.highlight(el.frame, seconds, el.key) else "failed"
         except Exception:  # noqa: BLE001 - the ring is a courtesy
-            return False
+            return "failed"
 
-    def ringed(self, frame: Frame | None) -> str:
-        """The sentence that ends a reply which hands a step to the user, when the ring is drawn."""
-        return f" {replies.RINGED}" if self.ring(frame) else ""
+    def ringed(self, el: Element | None, app: App) -> str:
+        """The sentence that ends a reply which hands a step to the user: where the ring is, or
+        that the element is behind other windows. Nothing is brought forward."""
+        return {"ringed": f" {replies.RINGED}", "behind": f" {replies.RING_HIDDEN}", "failed": ""}[
+            self.ring(el, app)
+        ]
 
     def grant(self, app: App) -> None:
         """The user allowed asks in this process. A new process of the same app is not allowed."""
@@ -275,6 +310,13 @@ class State:
         more = f"{after.more} more changed lines; read with mode text" if after.more else ""
         return self._wrap(r, after.lines, more=more, counts=False)
 
+    def result(self, app: App) -> str:
+        """`changes`, after an action that went out: a failed read never hides that it did."""
+        try:
+            return self.changes(app)
+        except Exception:  # noqa: BLE001
+            return replies.READ_FAILED
+
     # the question and the host app
 
     def ask_started(self) -> str:
@@ -289,6 +331,10 @@ class State:
         else:
             self._bring(token, host)
         return token
+
+    def drop(self, token: str) -> None:
+        """A retry that carries an answer stops before it is used: close the question."""
+        self.ask_answered(token, None, False)
 
     def ask_answered(self, token: str, target: App | None, accepted: bool) -> bool:
         """The answer came: stop the timer, and send the user back to the app if we left it.

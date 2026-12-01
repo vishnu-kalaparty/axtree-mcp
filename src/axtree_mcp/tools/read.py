@@ -1,5 +1,6 @@
 """ax_read: the window as text."""
 
+import asyncio
 from typing import Literal
 
 from mcp.server import MCPServer
@@ -17,7 +18,7 @@ def register(mcp: MCPServer, st: State) -> None:
         annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
         structured_output=False,
     )
-    def ax_read(
+    async def ax_read(
         mode: Mode = "outline", app: str | None = None, find: str = "", wait: float = 0
     ) -> str:
         """Read one app window as text. Start here before acting.
@@ -27,8 +28,8 @@ def register(mcp: MCPServer, st: State) -> None:
         "menu" lists the menu bar titles, and with find the items of the menus that match, each
         with a name to press through ax_act. "selection" gives the selected text of the focused
         element (at most 4,000 characters).
-        find: only the lines that contain these words, searched in the whole window, including
-        parts scrolled out of view. Use it when you know the words you want.
+        find: only the lines that hold every one of these words, searched in the whole window,
+        text included, and in parts scrolled out of view. Use it when you know the words you want.
         wait: seconds to wait first for the window to change, at most 30.
         app: the app to read. Leave it out for the app the user used last.
 
@@ -42,8 +43,8 @@ def register(mcp: MCPServer, st: State) -> None:
             return f"{target.name} is a private app: its contents are not read."
         if why := st.policy.block(target, acting=False):
             return replies.refused(why)
-        if wait > 0:
-            st.backend.settle(target.pid, min(wait, 30.0))
+        if wait > 0:  # a read never overlaps another: only the wait leaves the event loop
+            await asyncio.to_thread(st.backend.settle, target.pid, min(wait, 30.0), True)
         if mode == "menu":
             return st.menu(target, find)
         if mode == "selection":

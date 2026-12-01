@@ -9,12 +9,12 @@ from mcp.types import InputRequiredResult, ToolAnnotations
 from pydantic import BaseModel, Field
 
 from axtree_mcp import replies
-from axtree_mcp.asks import Question, gate, load_resume
+from axtree_mcp.asks import Question, Stop, gate, load_resume
 from axtree_mcp.backends.base import NO_OPEN, App, Outcome, Status
 from axtree_mcp.core import safety
 from axtree_mcp.core.model import Element
 from axtree_mcp.core.outline import is_secret, label_of, texts_of
-from axtree_mcp.core.refs import Ref, RefError
+from axtree_mcp.core.refs import Ref
 from axtree_mcp.core.roles import Role
 from axtree_mcp.core.safety import normalize
 from axtree_mcp.core.text import app_text
@@ -65,14 +65,10 @@ class Plan:
 def prepare(st: State, step: Step) -> Plan | str:
     """Everything that can stop a step before it is performed, in the order that matters. A string
     is the reply that stops it."""
-    try:
-        ref = st.refs.resolve(step.ref)
-    except RefError:
-        picked = st.pick(None)
-        return replies.unknown(step.ref, picked.name if isinstance(picked, App) else None)
-    app = st.app(ref.pid)
-    if app is None:
-        return f"{step.ref} belongs to an app that is no longer running. Call ax_read first."
+    got = st.target(step.ref)
+    if isinstance(got, str):
+        return got
+    ref, app = got
     if why := st.policy.block(app, acting=step.action != "show"):
         return replies.refused(why)
     live = st.backend.alive(ref.key)
@@ -84,7 +80,7 @@ def prepare(st: State, step: Step) -> Plan | str:
         return Plan(step, ref, app, live, label_of(live), False, "")
     if is_secret(live) and step.action in ("type", "set_value"):
         return replies.refused("this is a password field, and the user types it") + st.ringed(
-            live.frame
+            live, app
         )
     texts = texts_of(live)
     if step.action == "type" and live.role is not Role.FIELD:
@@ -94,15 +90,9 @@ def prepare(st: State, step: Step) -> Plan | str:
         return replies.not_sent("the text is longer than 4,000 characters")
     if step.action == "type" and "\n" in text:
         if "multiline" not in live.states:
-            return (
-                "Not done: a newline can only be typed into a multi-line field. "
-                "Use ax_key for Return, which goes through the key rules."
-            )
+            return replies.NEWLINE_PLAIN
         if safety.is_composer(texts):  # a newline here may send what is typed
-            return (
-                "Not done: Return may send what is typed in this field, so no newline is typed. "
-                "Use ax_key for Return, which asks."
-            )
+            return replies.NEWLINE_COMPOSER
     if step.action in ("type", "set_value"):
         newline_ok = step.action == "type" and "multiline" in live.states
         if any(
@@ -113,7 +103,7 @@ def prepare(st: State, step: Step) -> Plan | str:
     rated = step.action in VERBS and not (step.action == "set_value" and live.role is Role.FIELD)
     verdict = _verdict(st, step, live, texts) if rated else safety.Routine()
     if isinstance(verdict, safety.Refuse):
-        return replies.refused_money(label) + st.ringed(live.frame)
+        return replies.refused_money(label) + st.ringed(live, app)
     # after text was typed in a page, a press that does not dismiss may submit it
     typed = (
         step.action in ("press", "double_click")
@@ -159,6 +149,7 @@ def question(plan: Plan, title: str) -> Question:
     return Question(
         f"{verb} “{app_text(plan.label)}”", plan.app, title, plan.reason, plan.fp,
         label=plan.label, named_app=plan.reason != replies.TYPED,
+        grantable="web" not in plan.live.states,  # one answer must not cover every site
     )  # fmt: skip
 
 
@@ -167,8 +158,13 @@ def perform(st: State, plan: Plan) -> Outcome:
     as a last resort. Actions through the element's own actions never change the front app."""
     s, pid = plan.step, plan.app.pid
     if s.action == "show":
-        ringed = st.ring(plan.live.frame)
-        return Outcome(Status.SENT, replies.RINGED if ringed else replies.NOT_RINGED)
+        match st.ring(plan.live, plan.app, bring=True):
+            case "ringed":
+                return Outcome(Status.SENT, replies.RINGED)
+            case "behind":
+                return Outcome(Status.NOT_SENT, replies.not_shown(plan.label))
+            case _:
+                return Outcome(Status.SENT, replies.NOT_RINGED)
     if s.action == "double_click":  # its own open action first; the pointer only without one
         out = st.backend.perform(plan.ref.key, "double_click")
         return _click(st, plan) if (out.status, out.detail) == (Status.NOT_SENT, NO_OPEN) else out
@@ -222,19 +218,22 @@ def register(mcp: MCPServer, st: State) -> None:
         submit, delete or install ask the user first, and nothing happens if the user says no."""
         todo = steps or ([Step(ref=ref, action=action, text=text)] if ref and action else [])
         if not todo:
-            return "Give ref and action, or steps."
+            return replies.NO_STEPS
         resume = load_resume(ctx)
         i = resume.step if resume else 0
         lines: list[str] = list(resume.data["done"]) if resume else []
         pid = resume.data.get("pid") if resume else None
+        sent = bool(resume and resume.data.get("sent"))  # an earlier step went out
         while i < len(todo):
             plan, n = prepare(st, todo[i]), i + 1
             if isinstance(plan, str):
                 lines.append(f"{n}. {plan}")
+                if resume:
+                    st.drop(resume.data["tok"])
                 break
             here = resume if resume and resume.step == i else None
             if plan.asks or here:
-                carry = {"i": i, "done": lines, "pid": plan.app.pid}
+                carry = {"i": i, "done": lines, "pid": plan.app.pid, "sent": sent}
                 verdict = await gate(
                     ctx,
                     st,
@@ -248,24 +247,28 @@ def register(mcp: MCPServer, st: State) -> None:
                     return verdict
                 if plan.typed:  # the question was asked, whatever the answer
                     st.clear_typed(plan.app)
-                if isinstance(verdict, str):
-                    if (
-                        "cannot show the question" in verdict or verdict == replies.CLOSED
-                    ):  # a step for the user: ring it
-                        verdict += st.ringed(plan.live.frame)
-                    lines.append(f"{n}. {verdict}")
+                if isinstance(verdict, Stop):
+                    ringed = st.ringed(plan.live, plan.app) if verdict.hand_off else ""
+                    lines.append(f"{n}. {verdict.reply}{ringed}")
                     break
                 resume = None
             shows = plan.step.action == "show"
             if not shows:
                 st.baseline(plan.app)
-            out = perform(st, plan)
+            try:
+                out = perform(st, plan)
+            except Exception:  # noqa: BLE001 - it may have gone out before the error
+                out = Outcome(Status.MAYBE_SENT)
             pid = pid if shows else plan.app.pid
+            sent = sent or (not shows and out.status is not Status.NOT_SENT)
             if _typed_into_a_page(plan, out):
                 st.mark_typed(plan.app)
             if out.status is Status.SENT:
                 said = f" {out.detail}" if out.detail else ""
                 lines.append(f"{n}. {replies.done(plan.describe())}{said}")
+            elif out.status is Status.NOT_SENT and shows:  # the reply is already a full sentence
+                lines.append(f"{n}. {out.detail}")
+                break
             elif out.status is Status.NOT_SENT:
                 lines.append(f"{n}. {replies.not_sent(out.detail)}")
                 break
@@ -274,8 +277,7 @@ def register(mcp: MCPServer, st: State) -> None:
                 break
             i += 1
         app = st.app(pid) if pid is not None else None
-        sent = any(("Done:" in x and "Done: show " not in x) or "May have" in x for x in lines)
-        return "\n".join(lines + ([st.changes(app)] if app and sent else []))
+        return "\n".join(lines + ([st.result(app)] if app and sent else []))
 
 
 def recheck(st: State, plan: Plan) -> tuple[str, ...] | None:

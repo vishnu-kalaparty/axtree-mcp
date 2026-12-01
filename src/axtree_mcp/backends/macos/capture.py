@@ -20,19 +20,23 @@ def granted() -> bool:
     return bool(Quartz.CGPreflightScreenCaptureAccess())
 
 
-def window_id(pid: int) -> int | None:
-    """The largest on-screen window of the app. Only ids and sizes are read here."""
+def window_id(pid: int, title: str = "") -> int | None:
+    """The on-screen window of the app that has this title; the largest when there is no title.
+    Window titles need the Screen Recording permission, which a capture has by then."""
     opts = Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements
     best, area = None, 0.0
     for w in Quartz.CGWindowListCopyWindowInfo(opts, Quartz.kCGNullWindowID) or []:
-        if w.get("kCGWindowOwnerPID") == pid and w.get("kCGWindowLayer") == 0:
-            b = w["kCGWindowBounds"]
-            if b["Width"] * b["Height"] > area:
-                best, area = int(w["kCGWindowNumber"]), b["Width"] * b["Height"]
+        if w.get("kCGWindowOwnerPID") != pid or w.get("kCGWindowLayer") != 0:
+            continue
+        if title and w.get("kCGWindowName") != title:
+            continue
+        b = w["kCGWindowBounds"]
+        if b["Width"] * b["Height"] > area:
+            best, area = int(w["kCGWindowNumber"]), b["Width"] * b["Height"]
     return best
 
 
-def png(pid: int) -> bytes:
+def png(pid: int, title: str = "") -> bytes:
     if not granted():
         host = apps.host()
         who = host.name if host else "the app that launched this server"
@@ -40,9 +44,13 @@ def png(pid: int) -> bytes:
             f"Capture needs the Screen Recording permission, which belongs to {who}: turn it on "
             "in System Settings, Privacy & Security, Screen Recording."
         )
-    wid = window_id(pid)
+    wid = window_id(pid, title)
     if wid is None:
-        raise NotAvailable("The app has no window on screen to capture.")
+        raise NotAvailable(
+            "The window the question named is not on screen, so nothing was captured."
+            if title
+            else "The app has no window on screen to capture."
+        )
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "window.png"
         done = subprocess.run(

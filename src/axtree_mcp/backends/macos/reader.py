@@ -7,9 +7,7 @@ from typing import Any
 
 from axtree_mcp.backends.base import Snapshot, Unresponsive
 from axtree_mcp.backends.macos import ax
-from axtree_mcp.core import keycodes, keys
 from axtree_mcp.core.model import Element, Frame
-from axtree_mcp.core.outline import is_secret
 from axtree_mcp.core.roles import Role
 from axtree_mcp.core.safety import is_sensitive
 from axtree_mcp.core.walkorder import priority
@@ -36,7 +34,7 @@ ROLES = {
 }  # fmt: skip
 CHROME = {"AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"}
 TABLES = {"AXTable", "AXOutline", "AXList"}  # read the visible rows, not every child
-DIALOGS = {"AXDialog", "AXSystemDialog"}
+DIALOGS = {"AXDialog", "AXSystemDialog", "AXApplicationDialog", "AXApplicationAlertDialog"}
 
 
 def role_of(role: str, sub: str) -> Role:
@@ -139,7 +137,7 @@ def make(el: Any, slots: list[ax.Slot]) -> tuple[Element, list[Any], bool]:
 
 
 @dataclass
-class _Walk:
+class Walk:
     deadline: float
     path: set[ax.Key]  # the elements being walked: a cycle guard
     focus: set[ax.Key]  # the elements from the focused one up to the root
@@ -166,7 +164,7 @@ def _children(el: Any, raw: list[Any], role: str) -> tuple[list[Any], int]:
     return raw, 0
 
 
-def _walk(el: Any, depth: int, w: _Walk, web: bool = False) -> Element | None:
+def read_tree(el: Any, depth: int, w: Walk, web: bool = False) -> Element | None:
     if w.stop() or depth > DEPTH:
         w.truncated = w.truncated or depth > DEPTH
         w.skipped += 1
@@ -205,7 +203,7 @@ def _walk(el: Any, depth: int, w: _Walk, web: bool = False) -> Element | None:
     try:
         read: dict[int, Element | None] = {}
         for i in chosen:  # the focused branch first, so a cap never cuts it
-            read[i] = _walk(kids[i], depth + 1, w, web or role == "AXWebArea")
+            read[i] = read_tree(kids[i], depth + 1, w, web or role == "AXWebArea")
     finally:
         w.path.discard(key)
     element.children = [c for i in sorted(chosen) if (c := read[i]) is not None]  # document order
@@ -244,7 +242,7 @@ def _focus_path(app: Any) -> list[Any]:
     return chain
 
 
-def _is_dialog(el: Any) -> bool:
+def is_dialog(el: Any) -> bool:
     role, sub = ax.text(ax.attr(el, "AXRole")), ax.text(ax.attr(el, "AXSubrole"))
     return role == "AXSheet" or sub in DIALOGS
 
@@ -275,41 +273,42 @@ def _window(app: Any) -> Any | None:
 
 def _dialog(app: Any, window: Any, chain: list[Any]) -> Any | None:
     """A dialog or sheet that holds focus, or that blocks the window."""
-    held = next((e for e in chain if _is_dialog(e)), None)
+    held = next((e for e in chain if is_dialog(e)), None)
     if held is not None:
         return held
-    return next((k for k in ax.items(ax.attr(window, "AXChildren")) if _is_dialog(k)), None)
+    return next((k for k in ax.items(ax.attr(window, "AXChildren")) if is_dialog(k)), None)
 
 
 def read(pid: int, name: str = "") -> Snapshot:
     """The whole tree of the app's window, or of the dialog in front of it. Raises Unresponsive."""
     app = ax.app_element(pid)
-    with ax.timeout():
-        windows = ax.attr(app, "AXWindows")
-        hung = isinstance(windows, ax.Failed) and windows.code == ax.CANNOT_COMPLETE
-        if hung and isinstance(ax.attr(app, "AXRole"), ax.Failed):  # probe once
+    windows = ax.attr(app, "AXWindows")
+    hung = isinstance(windows, ax.Failed) and windows.code == ax.CANNOT_COMPLETE
+    if hung and isinstance(ax.attr(app, "AXRole"), ax.Failed):  # probe once
+        raise Unresponsive(name or str(pid))
+    chain = _focus_path(app)
+    window = _window(app)
+    if window is None:
+        if isinstance(windows, ax.Failed):  # a busy app is not an app with no window
             raise Unresponsive(name or str(pid))
-        chain = _focus_path(app)
-        window = _window(app)
-        if window is None:
-            return Snapshot(name, "", Element(Role.WINDOW), None)
-        title = ax.text(ax.attr(window, "AXTitle"))
-        dialog = _dialog(app, window, chain)
-        root = dialog or window
-        walk = _Walk(time.monotonic() + BUDGET, set(), {ax.Key(e) for e in chain})
-        tree = _walk(root, 0, walk)
-        if tree is None:
-            raise Unresponsive(name or str(pid))
-        size_ = ax.size(ax.attr(root, "AXSize"))
-        pos = ax.point(ax.attr(root, "AXPosition"))
-        frame: Frame | None = (*pos, *size_) if pos and size_ else None  # type: ignore[assignment]
-        label = _label(dialog) if dialog is not None else ""
-        found = _open_menu(tree, name) or _bar_menu(app, walk)
-        if found is not None:  # an open menu is read alone, like a dialog
-            tree, shown = found
-            frame, label = tree.frame or frame, ""
-            return Snapshot(name, title, tree, frame, walk.truncated, walk.skipped, "", shown)
-        return Snapshot(name, title, tree, frame, walk.truncated, walk.skipped, label)
+        return Snapshot(name, "", Element(Role.WINDOW), None)
+    title = ax.text(ax.attr(window, "AXTitle"))
+    dialog = _dialog(app, window, chain)
+    root = dialog or window
+    walk = Walk(time.monotonic() + BUDGET, set(), {ax.Key(e) for e in chain})
+    tree = read_tree(root, 0, walk)
+    if tree is None:
+        raise Unresponsive(name or str(pid))
+    size_ = ax.size(ax.attr(root, "AXSize"))
+    pos = ax.point(ax.attr(root, "AXPosition"))
+    frame: Frame | None = (*pos, *size_) if pos and size_ else None  # type: ignore[assignment]
+    label = _label(dialog) if dialog is not None else ""
+    found = _open_menu(tree, name) or _bar_menu(app, walk)
+    if found is not None:  # an open menu is read alone, like a dialog
+        tree, shown = found
+        frame, label = tree.frame or frame, ""
+        return Snapshot(name, title, tree, frame, walk.truncated, walk.skipped, "", shown)
+    return Snapshot(name, title, tree, frame, walk.truncated, walk.skipped, label)
 
 
 def _flat(menu: Element) -> Element:
@@ -330,7 +329,7 @@ def _open_menu(el: Element, owner: str) -> tuple[Element, str] | None:
     return None
 
 
-def _bar_menu(app: Any, walk: "_Walk") -> tuple[Element, str] | None:
+def _bar_menu(app: Any, walk: "Walk") -> tuple[Element, str] | None:
     """A menu of the menu bar that is open: the bar says which of its items is selected."""
     bar = ax.attr(app, "AXMenuBar")
     if isinstance(bar, ax.Failed | ax.Absent):
@@ -338,118 +337,6 @@ def _bar_menu(app: Any, walk: "_Walk") -> tuple[Element, str] | None:
     for item in ax.items(ax.attr(bar, "AXSelectedChildren"))[:1]:
         title = ax.text(ax.attr(item, "AXTitle"))
         for menu in ax.items(ax.attr(item, "AXChildren"))[:1]:
-            opened = _walk(menu, 0, walk)
+            opened = read_tree(menu, 0, walk)
             return (_flat(opened), title or "menu") if opened is not None else None
     return None
-
-
-def read_menu(pid: int, deep: bool) -> Element:
-    """The menu bar: the titles, and with `deep` the items below them. Raises Unresponsive."""
-    app = ax.app_element(pid)
-    with ax.timeout():
-        bar = ax.attr(app, "AXMenuBar")
-        if isinstance(bar, ax.Failed) and bar.code == ax.CANNOT_COMPLETE:
-            raise Unresponsive(str(pid))
-        if isinstance(bar, ax.Failed | ax.Absent):
-            return Element(Role.OTHER)
-        walk = _Walk(time.monotonic() + BUDGET, set(), set(), stop_at=DEPTH + 1 if deep else 1)
-        return _walk(bar, 0, walk) or Element(Role.OTHER)
-
-
-def selected_text(pid: int) -> str:
-    """The selected text of the focused element. A password field is never read."""
-    with ax.timeout():
-        el = ax.attr(ax.app_element(pid), "AXFocusedUIElement")
-        if isinstance(el, ax.Failed | ax.Absent):
-            return ""
-        now = element_now(el)  # a password, card or code field is never read
-        if now is None or is_secret(now):
-            return ""
-        return ax.text(ax.attr(el, "AXSelectedText"))
-
-
-DIALOG_TEXT = 500
-
-
-def _inner_text(kids: list[Any]) -> str:
-    """The text inside a control whose own name is empty: the first few children's text."""
-    parts = [ax.text(ax.attr(k, "AXValue")) or ax.text(ax.attr(k, "AXTitle")) for k in kids[:8]]
-    return " ".join(p for p in parts if p)
-
-
-def _dialog_text(dialog: Any) -> str:
-    """The title and static text of a dialog, sheet or alert, at most 500 characters."""
-    found, todo, seen = [ax.text(ax.attr(dialog, "AXTitle"))], [dialog], 0
-    while todo and seen < 60:
-        el = todo.pop(0)
-        seen += 1
-        role, value = ax.text(ax.attr(el, "AXRole")), ax.attr(el, "AXValue")
-        if role == "AXStaticText" and isinstance(value, str):
-            found.append(value)
-        todo += ax.items(ax.attr(el, "AXChildren"))
-    return " ".join(t for t in found if t)[:DIALOG_TEXT]
-
-
-def context_of(el: Any) -> str:
-    """The text of the dialog, sheet or alert that holds the element, or "" outside one."""
-    cur = el
-    for _ in range(40):
-        cur = ax.attr(cur, "AXParent")
-        if isinstance(cur, ax.Failed | ax.Absent):
-            return ""
-        if _is_dialog(cur):
-            return _dialog_text(cur)
-    return ""
-
-
-def shortcut_title(pid: int, combo: str) -> str | None:
-    """The title of the menu item bound to the combo: its command character (or virtual key) and
-    its modifiers, read from the menu bar. None when no item has it."""
-    mods, key = keys.parse(combo)
-    want = (
-        (1 if "shift" in mods else 0) | (2 if "opt" in mods else 0) | (4 if "ctrl" in mods else 0)
-    )
-    want |= 0 if "cmd" in mods else 8  # bit 3 means the command key is not part of it
-    names = ["AXRole", "AXTitle", "AXMenuItemCmdChar", "AXMenuItemCmdModifiers",
-             "AXMenuItemCmdVirtualKey", "AXChildren"]  # fmt: skip
-    with ax.timeout():
-        bar = ax.attr(ax.app_element(pid), "AXMenuBar")
-        todo, seen = [] if isinstance(bar, ax.Failed | ax.Absent) else [bar], 0
-        while todo and seen < 800:
-            el = todo.pop(0)
-            seen += 1
-            try:
-                role, title, char, flags, code, kids = ax.batch(el, names)
-            except ax.AXError:
-                continue
-            todo += ax.items(kids)
-            if ax.text(role) != "AXMenuItem" or not ax.text(title):
-                continue
-            same = (ax.number(flags) or 0) == want
-            by_char = ax.text(char).casefold() == key and len(key) == 1
-            by_code = not ax.text(char) and ax.number(code) == keycodes.CODES.get(key)
-            if same and (by_char or by_code):
-                return ax.text(title)
-    return None
-
-
-def element_now(el: Any, context: bool = False) -> Element | None:
-    """One element as it is now, without children; None when it is gone."""
-    with ax.timeout():
-        try:
-            slots = ax.batch(el, NAMES)
-        except ax.AXError:
-            return None
-        if isinstance(slots[0], ax.Failed | ax.Absent):
-            return None
-        element, kids, _failed = make(el, slots)
-        names = ax.actions(el)
-        element.actions = tuple(names) if isinstance(names, list) else ()
-        if in_web(el):
-            element.states = element.states | {"web"}
-        if kids:  # the text inside it counts, though its children are not read
-            inner = _inner_text(kids)
-            element.texts = tuple(dict.fromkeys([*element.texts, *([inner] if inner else [])]))
-        if context:
-            element.context = context_of(el)
-        return element

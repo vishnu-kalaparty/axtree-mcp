@@ -30,9 +30,9 @@ The core's imports are the standard library and `axtree_mcp.core` itself.
 
 | Group | Methods |
 |---|---|
-| The system | `permission`, `apps`, `front_app`, `host_app` |
-| Reading | `read`, `menu`, `selection`, `title`, `focused`, `alive`, `settle`, `frontmost`, `shortcut_title` |
-| Acting | `perform`, `press_keys`, `pointer`, `activate`, `open`, `find_app`, `highlight` |
+| The system | `permission`, `apps`, `front_app`, `host_app`, `find_app`, `is_browser` |
+| Reading | `read`, `menu`, `selection`, `title`, `focused`, `alive`, `settle`, `frontmost`, `visible`, `shortcut_title` |
+| Acting | `perform`, `press_keys`, `pointer`, `activate`, `open`, `highlight` |
 | Pictures | `capture` |
 | Browsers | `chromium_based`, `wake` |
 
@@ -43,7 +43,7 @@ Two backends exist: `macos`, which uses the Accessibility API, and `fake`, an in
 ## Adding a Windows or Linux backend
 
 1. Create `src/axtree_mcp/backends/<system>/` and implement `Backend` from `base.py`. Map the system's roles onto `Role` in `core/roles.py`, its states onto the state names in `core/model.py`, and its element identity onto `key`.
-2. Return `secure` in the states of a password field, so the core never reads it. Set `landmark` and `selectable` where the system offers them.
+2. Return `secure` in the states of a password field, so the core never reads it. Set `selectable` where the system offers it.
 3. Choose the right values for `Status` in each `Outcome`: `SENT`, `NOT_SENT`, or `MAYBE_SENT` when the system reports an error but the app may have acted.
 4. Add a branch for the new `sys.platform` to `load_backend` in `src/axtree_mcp/cli.py`. It is the only place that imports a backend.
 5. Add the system's packages to `pyproject.toml` with a platform marker, as the macOS packages have, so other systems still install.
@@ -57,7 +57,8 @@ The word lists, the key rules, the link rules and the wrapper need no change.
 - A tool the switches rule out is not registered, so the model never sees it.
 - A question is built from the live texts of the control, never from text the model wrote.
 - Text that comes from an app is made one plain line before it goes into a reply or a question.
-- The pointer is a fallback click only. The server has no hover and no drag.
-- The ring around an element is drawn by a small helper process, so the server never takes focus.
+- A ring is drawn only after a hit test says the element is the one at its centre, so it never points at another app's window.
+- The pointer is a fallback double click only. The server has no hover and no drag.
+- The ring around an element, and a blur of the window that holds it, are drawn by a small helper process with click-through windows, so the server never takes focus or intercepts input. The blur uses a public AppKit visual-effect view and is off under Reduce Motion or Reduce Transparency.
 - The state of one run (names, last reads, grants) lives in `state.py` and is gone when the server stops.
 - The tools return text, so any client that can show a tool result can use them.

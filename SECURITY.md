@@ -6,7 +6,7 @@ axtree-mcp lets a model read and use desktop apps. This page says what the serve
 
 | Read | What comes back |
 |---|---|
-| A window (`ax_read`) | Roles, names, values and states of the elements in one window, as text wrapped in a tag that marks it untrusted. Field values are cut at 80 characters in an outline and 600 in a text read. Any other name or value is cut at 200 characters. |
+| A window (`ax_read`) | Roles, names, values and states of the elements in one window, as text wrapped in a tag that marks it untrusted. Field values are cut at 80 characters in an outline and 600 in a text read. Any other name or value is cut at 200 characters in an outline and a line of page text at 1,000 in a text read. Every cut ends with an ellipsis, and a text reply stops after about 20,000 characters and says how many lines are left. |
 | An open menu | A pop-up's menu or a context menu that is open is read alone, in place of the window behind it. |
 | Menus | Menu bar titles, and the items of the menus that match a search. |
 | Selection | The selected text of the focused element, cut at 4,000 characters. |
@@ -24,7 +24,7 @@ axtree-mcp lets a model read and use desktop apps. This page says what the serve
 - It has no tool that runs a shell command, reads or writes a file, or makes a network request. In normal mode there are five tools: `ax_read`, `ax_act`, `ax_key`, `ax_capture` and `ax_open`. With `--read-only` there are three: `ax_read`, `ax_capture` and `ax_show`.
 - It talks over standard input and output only. It opens no port.
 - `ax_open` hands an `http` or `https` address, or an app name, to the system. Any other scheme is refused. An app name must be a bare name that matches an entry in an application folder, and the policy is checked before the app starts. Addresses that can carry data out ask the user first.
-- It does not hover or drag. The pointer is used for one thing: a click on a control that has no press action, or a double click on one that has no open action. That happens only when the app is in front, and the point is checked against the element just before the button goes down.
+- It does not hover or drag. The pointer is used for one thing: a double click on a control that has no open action. That happens only when the app is in front, and the point is checked against the element just before the button goes down.
 - Text is typed only into a text field. It never holds a control character, and it is at most 4,000 characters.
 - The macOS backend runs three system programs with fixed arguments: `ps` to find the app that launched the server, `screencapture` for a window picture, and `sips` to shrink a large picture. It also starts its own helper, `axtree_mcp.backends.macos.ring`, which draws a ring around a frame and takes only numbers. Nothing the model sends reaches a command line.
 
@@ -43,19 +43,22 @@ axtree-mcp lets a model read and use desktop apps. This page says what the serve
 | Press a bare Return | in a field, asks unless it is a search field or a new line in a plain multi-line field; on a control, rates its texts; with focus that cannot be read, asks |
 | Press a bare Delete, Forward Delete or Backspace | routine in a field, asks anywhere else |
 | Press one printable key | asks unless a field has focus |
-| Press Cmd+V | asks every time, even after the user allowed the app |
+| Press Cmd+V | asks every time, even after the user allowed the app, unless the server runs with `--confirm none` |
 | Press a shortcut that a menu item uses | rates the menu item's title like a control |
 | Open an address with a query or fragment, a long or encoded path, another site, or a local or private network host | asks, showing the full address |
 | Open an app by name | checks the policy and the name, then opens it. No question. |
-| Take a picture of a window | asks |
+| Open an address whose site has an installed app of that name (slack.com, Slack) | checks the policy for the app as for opening it by name, and opens the address in it. `web` opens the site in the browser instead. A browser is never chosen this way. |
+| Take a picture of a window | asks (not under `--confirm none`) |
 | Press pay, buy, sell, transfer or place order, or a control whose label is only a price | refuses |
 | Type into a password, card or code field | refuses |
 | Act inside an app that runs code: a terminal, a script or automation tool, an editor with a terminal | refuses, unless `--allow-terminals` is set. Reading stays allowed. |
-| Point at an element with `show` | rings it for about 3 seconds. No input, no question. |
+| Point at an element with `show` | rings it for about 3 seconds and blurs its window for about 1.2 seconds. It rings only an element that is visible: a covered one is shown after its app is brought forward, or not shown. No input, no question. The overlay lets every click and key through and never takes focus. |
 
-The user can also choose `for this app until the server stops (no more questions in this app)`. It skips later questions for that one running app. A new process of the same app is not covered, and neither is a paste or a picture.
+Every question above is switched off by `--confirm none`, which only the user can set when the server starts. Payments, password fields and apps that run code are still refused.
 
-When the server refuses a money press or a password field, or cannot ask because the client cannot show a question, it also rings the control on screen and the reply says so.
+The user can also choose `for this app until the server stops (no more questions in this app)`. It skips later questions for that one running app. A new process of the same app is not covered, and neither is a paste or a picture. A question about web content offers `once` only, because one answer there would cover every site in the browser.
+
+When the server refuses a money press or a password field, or cannot ask because the client cannot show a question, it also rings the control on screen when the control is visible, and the reply says so. Nothing is brought forward for this ring: a covered control gets no ring and the reply says it is behind other windows.
 
 ## Threats and the tests that hold each defence
 

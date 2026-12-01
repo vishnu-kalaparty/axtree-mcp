@@ -46,6 +46,7 @@ The reply says when the server turned it on. `--no-browser-wake` skips this, and
 
 Two more facts about browsers:
 
+- A browser answers the first hit-test at a point coarsely, with a group in place of the element, and the next one precisely. The check before a ring or a click therefore asks up to three times, 0.15 seconds apart, and answers no at once when the point belongs to another app.
 - A page in a window that is behind other windows may not update its tree. When an action shows no change in such an app, the reply says the app is behind other windows.
 - Keys sent to a browser page arrive only when the browser is in front, so typing and keys bring it forward first. The server asks the app itself whether it is in front, because the system's list of the front app can be stale in a process with no run loop.
 

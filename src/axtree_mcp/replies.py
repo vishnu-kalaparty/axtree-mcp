@@ -26,7 +26,33 @@ BEHIND = (
 TYPED = "text was typed into this page and this may submit it"
 RINGED = "It is ringed on screen."
 NOT_RINGED = "The ring could not be drawn."
-UNCHANGED = "unchanged"
+RING_HIDDEN = "It is behind other windows."
+
+
+def not_shown(label: str) -> str:
+    return f"Not shown: {app_text(label, 80)} is not visible on screen."
+
+
+READ_FAILED = "The result could not be read. Read again before any retry."
+NO_STEPS = "Give ref and action, or steps."
+NEWLINE_PLAIN = (
+    "Not done: a newline can only be typed into a multi-line field. "
+    "Use ax_key for Return, which goes through the key rules."
+)
+NEWLINE_COMPOSER = (
+    "Not done: Return may send what is typed in this field, so no newline is typed. "
+    "Use ax_key for Return, which asks."
+)
+
+
+def unchanged(app: str, title: str) -> str:
+    return (
+        f"unchanged: {app_text(app)}, {app_text(title)}" if title else f"unchanged: {app_text(app)}"
+    )
+
+
+def not_running(name: str) -> str:
+    return f"{app_text(name)} belongs to an app that is no longer running. Call ax_read first."
 
 
 def done(what: str) -> str:
@@ -69,3 +95,20 @@ def gone(label: str, name: str) -> str:
 
 def unresponsive(app: str) -> str:
     return f"{app_text(app)} is not answering. Try again, or ask the user."
+
+
+def used_app(name: str) -> str:
+    return f"The installed app {app_text(name)} was used; pass web to open the site in the browser."
+
+
+def web_hint(why: str) -> str:
+    return f"{refused(why)} Pass web to open the site in the browser."
+
+
+def no_grant(host: str | None) -> str:
+    who = app_text(host) if host else "the app that started this server"
+    return (
+        f"Accessibility is off for {who}. It lets this server read windows and press controls "
+        "in other apps. Turn it on in System Settings, Privacy & Security, Accessibility, "
+        "then restart the server."
+    )

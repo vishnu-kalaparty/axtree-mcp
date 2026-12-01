@@ -5,7 +5,7 @@ import time
 from typing import Any
 
 from axtree_mcp.backends.base import NO_OPEN, Outcome, Status
-from axtree_mcp.backends.macos import apps, ax, input, reader
+from axtree_mcp.backends.macos import apps, ax, input, now, reader
 from axtree_mcp.core.outline import is_secret
 
 ROWS = {"AXRow", "AXCell", "AXOutlineRow"}
@@ -25,7 +25,7 @@ def _in_web(el: Any) -> bool:
 
 
 def _centre(el: Any) -> tuple[float, float] | None:
-    live = reader.element_now(el)
+    live = now.element_now(el)
     if live is None or live.frame is None:
         return None
     x, y, w, h = live.frame
@@ -80,7 +80,7 @@ def _read_back(el: Any, wanted: str, wait: float = 0.5, web: bool = False) -> Ou
 
 
 def _secret(el: Any) -> bool:
-    live = reader.element_now(el)
+    live = now.element_now(el)
     return live is None or is_secret(live)
 
 
@@ -147,29 +147,28 @@ def _set_value(el: Any, text: str) -> Outcome:
 
 
 def perform(el: Any, action: str, text: str | None) -> Outcome:
-    with ax.timeout():
-        names = ax.actions(el)
-        if isinstance(names, int):
-            return outcome(names, "reading the actions")
-        if action == "press":
-            return _press(el, names)
-        if action == "double_click":  # its own open action; no open action: the caller clicks
-            if "AXOpen" in names:
-                return outcome(ax.perform(el, "AXOpen"), "opening")
-            return Outcome(Status.NOT_SENT, NO_OPEN)
-        if action == "type":
-            return _type(el, text or "")
-        if action == "set_value":
-            return _set_value(el, text or "")
-        if action == "focus":
-            return outcome(ax.set_attr(el, "AXFocused", True), "focusing")
-        wanted = {"scroll_to": "AXScrollToVisible", "right_click": "AXShowMenu"}.get(action)
-        if wanted is None:
-            return Outcome(Status.NOT_SENT, f"{action} is not something this backend does")
-        if wanted not in names and action == "right_click":
-            el = _menu_owner(el)  # a row has no menu of its own: the table it is in has
-            names = ax.actions(el) if el is not None else []
-            names = names if isinstance(names, list) else []
-        if wanted not in names or el is None:
-            return Outcome(Status.NOT_SENT, f"this element does not offer {wanted}")
-        return outcome(ax.perform(el, wanted), action)
+    names = ax.actions(el)
+    if isinstance(names, int):
+        return outcome(names, "reading the actions")
+    if action == "press":
+        return _press(el, names)
+    if action == "double_click":  # its own open action; no open action: the caller clicks
+        if "AXOpen" in names:
+            return outcome(ax.perform(el, "AXOpen"), "opening")
+        return Outcome(Status.NOT_SENT, NO_OPEN)
+    if action == "type":
+        return _type(el, text or "")
+    if action == "set_value":
+        return _set_value(el, text or "")
+    if action == "focus":
+        return outcome(ax.set_attr(el, "AXFocused", True), "focusing")
+    wanted = {"scroll_to": "AXScrollToVisible", "right_click": "AXShowMenu"}.get(action)
+    if wanted is None:
+        return Outcome(Status.NOT_SENT, f"{action} is not something this backend does")
+    if wanted not in names and action == "right_click":
+        el = _menu_owner(el)  # a row has no menu of its own: the table it is in has
+        names = ax.actions(el) if el is not None else []
+        names = names if isinstance(names, list) else []
+    if wanted not in names or el is None:
+        return Outcome(Status.NOT_SENT, f"this element does not offer {wanted}")
+    return outcome(ax.perform(el, wanted), action)

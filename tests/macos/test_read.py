@@ -83,7 +83,7 @@ def test_every_element_costs_one_call_and_a_table_one_more(fixture: Fixture, mon
     win = ax.items(real_attr(ax.app_element(fixture.pid), "AXWindows"))[0]
     monkeypatch.setattr(ax, "batch", batch)
     monkeypatch.setattr(ax, "attr", attr)
-    reader._walk(win, 0, reader._Walk(time.monotonic() + 3, set(), set()))
+    reader.read_tree(win, 0, reader.Walk(time.monotonic() + 3, set(), set()))
     assert counts and all(n == 1 for (_k, name), n in counts.items() if name == "batch")
     # a table adds its visible rows, and the role of its last child (an open context menu)
     assert {name for (_k, name) in counts} <= {"batch", "AXVisibleRows", "AXRole"}

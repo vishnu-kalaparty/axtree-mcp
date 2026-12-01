@@ -47,7 +47,7 @@ async def test_a_second_read_is_unchanged_then_only_the_changes():
     w = world()
     async with session(w) as c:
         await call(c, "ax_read", **READ)
-        assert await call(c, "ax_read", **READ) == "unchanged"
+        assert await call(c, "ax_read", **READ) == "unchanged: Mail, Draft"
         w.fake.change("save", name="Save draft")
         out = await call(c, "ax_read", **READ)
     assert "~ [button e5] Save draft" in out and "Subject" not in out
@@ -57,7 +57,8 @@ async def test_each_mode_keeps_its_own_last_read():
     async with session(world()) as c:
         await call(c, "ax_read", mode="outline")
         text = await call(c, "ax_read", mode="text")
-        assert text.startswith("<window") and await call(c, "ax_read", mode="text") == "unchanged"
+        assert text.startswith("<window")
+        assert await call(c, "ax_read", mode="text") == "unchanged: Mail, Draft"
 
 
 async def test_find_searches_the_whole_window_including_what_was_left_out():
@@ -416,7 +417,7 @@ async def test_a_right_click_is_a_menu_action_not_a_pointer_event():
 
 async def test_a_backend_with_no_capture_says_so():
     class NoCapture(FakeScreen):
-        def capture(self, pid: int) -> bytes:
+        def capture(self, pid: int, title: str = "") -> bytes:
             raise NotAvailable
 
     w = world()
@@ -435,7 +436,7 @@ async def test_a_capture_without_the_permission_says_which_app_and_which_setting
     )
 
     class NoPermission(FakeScreen):
-        def capture(self, pid: int) -> bytes:
+        def capture(self, pid: int, title: str = "") -> bytes:
             raise NotAvailable(message)
 
     w = world()
@@ -468,7 +469,7 @@ async def test_an_address_that_is_declined_is_never_opened():
 
 async def test_a_backend_that_cannot_open_says_why():
     class CannotOpen(FakeScreen):
-        def open(self, target: str):
+        def open(self, target: str, app=None):
             from axtree_mcp.backends.base import Outcome, Status
 
             return Outcome(Status.NOT_SENT, "no app called Nope was found")
@@ -499,8 +500,8 @@ async def test_the_text_change_is_then_known_so_a_later_text_read_is_unchanged()
         e = await call(c, "ax_read", mode="outline")
         await call(c, "ax_read", mode="text")
         await call(c, "ax_act", ref=ref_of(e, "Save"), action="press")
-        assert await call(c, "ax_read", mode="text") == "unchanged"
-        assert await call(c, "ax_read", mode="outline") == "unchanged"
+        assert await call(c, "ax_read", mode="text") == "unchanged: Mail, Draft"
+        assert await call(c, "ax_read", mode="outline") == "unchanged: Mail, Draft"
 
 
 async def test_an_outline_change_wins_over_a_text_change():

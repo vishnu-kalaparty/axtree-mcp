@@ -7,7 +7,9 @@ Characters are counted. Tokens for text are an ESTIMATE: characters / 4. The scr
 the published rule, applied to the window's pixel size; it is a rule, not a measurement."""
 
 import argparse
+import asyncio
 import datetime
+import json
 import math
 import statistics
 import subprocess
@@ -16,6 +18,10 @@ import time
 from pathlib import Path
 from typing import Any
 
+from mcp import Client
+
+from axtree_mcp.backends.fake import FakeScreen
+from axtree_mcp.server import build
 from evals.tokens import encode
 
 HERE = Path(__file__).parent
@@ -23,6 +29,7 @@ HEADER = [
     "Window",
     "Pixels",
     "Screenshot (rule, tokens)",
+    "Screenshot, high resolution (rule, tokens)",
     "Raw tree",
     "Outline",
     "Text",
@@ -39,6 +46,7 @@ def row(name: str, pixels: list[int] | tuple[int, int], s: dict[str, Any]) -> st
         name,
         f"{pixels[0]}x{pixels[1]}",
         f"{s['screenshot_tokens']:,}",
+        f"{s['screenshot_high_tokens']:,}",
         est(s["raw_chars"]),
         est(s["outline_chars"]),
         est(s["text_chars"]),
@@ -103,10 +111,13 @@ def live_row() -> str:
     snap = backend.read(app.pid)
     scale = float(NSScreen.mainScreen().backingScaleFactor())
     frame = snap.frame or (0, 0, 0, 0)
-    pixels = [round(frame[2] * scale), round(frame[3] * scale)]
+    pixels = (round(frame[2] * scale), round(frame[3] * scale))
     tree = snap.root
     s = {
         "screenshot_tokens": encode.screenshot_tokens(*pixels) if all(pixels) else 0,
+        "screenshot_high_tokens": encode.screenshot_tokens(*pixels, tier=encode.HIGH)
+        if all(pixels)
+        else 0,
         "raw_chars": len(encode.raw_tree(tree)),
         "outline_chars": len(encode.outline_read(tree)),
         "text_chars": len(encode.text_read(tree)),
@@ -116,8 +127,30 @@ def live_row() -> str:
 
 
 def commit() -> str:
+    """The short commit, and "-dirty" after it when the tree has changes: a number measured on
+    code nobody can check out is not a number at any commit."""
     run = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
-    return run.stdout.strip() or "unknown"
+    sha = run.stdout.strip()
+    if not sha:
+        return "unknown"
+    state = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True)
+    return f"{sha}-dirty" if state.stdout.strip() else sha
+
+
+def tool_list() -> str:
+    """The size of what a client loads before any call: the instructions, and the name,
+    description and input schema of every tool."""
+
+    async def listed() -> int:
+        async with Client(build(FakeScreen())) as c:
+            tools = (await c.list_tools()).tools
+            parts = [c.instructions or ""] + [
+                json.dumps([t.name, t.description, t.input_schema], ensure_ascii=False)
+                for t in tools
+            ]
+            return len("".join(parts))
+
+    return est(asyncio.run(listed()))
 
 
 def write_results() -> None:
@@ -131,7 +164,8 @@ def write_results() -> None:
         "Each cell is `characters / estimated tokens`. The estimate is characters / 4 and is an",
         "estimate, not a count from a tokenizer. The screenshot column is the published rule",
         "`ceil(w/28) * ceil(h/28)` on the pixel size, after resizing to fit 1,568 px on the long",
-        "side and at most 1,568 patches; it is a rule, not a measurement. Every text cell is the",
+        "side and at most 1,568 patches; the high-resolution column does the same with 2,576 px",
+        "and at most 4,784 patches. Both are rules, not measurements. Every text cell is the",
         "wrapped reply the model would receive.",
         "",
         table(saved_rows()),
@@ -145,6 +179,11 @@ def write_results() -> None:
         'note), the changed text lines instead, at most 12; and the words "No visible change"',
         "only when neither changed. The sheet's press closes it, so its reply is the whole window",
         "behind it. The web-table window has no press.",
+        "",
+        "## Tool list",
+        "",
+        "The instructions and the tool definitions, which a client loads once per session: "
+        f"{tool_list()} (characters / estimated tokens).",
         "",
         "## Read time, live",
         "",

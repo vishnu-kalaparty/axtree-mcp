@@ -60,7 +60,7 @@ def test_the_question_has_exactly_the_lines_the_server_wrote():
 
 def test_the_ref_table_stores_one_line_labels():
     refs = RefTable()
-    refs.name("k", "button", HOSTILE)
+    refs.name("k", "button", HOSTILE, 1)
     assert one_line(refs.label("e1")) and len(refs.label("e1")) <= 70
 
 

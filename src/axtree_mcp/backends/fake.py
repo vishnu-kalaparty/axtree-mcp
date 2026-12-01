@@ -17,7 +17,10 @@ from axtree_mcp.backends.base import (
 )
 from axtree_mcp.core.keys import parse
 from axtree_mcp.core.model import Element, Frame
+from axtree_mcp.core.outline import collect
 from axtree_mcp.core.roles import Role
+from axtree_mcp.core.settle import decide
+from axtree_mcp.core.text import is_bare_name, squash
 
 PNG = b"\x89PNG\r\n\x1a\n"
 
@@ -47,7 +50,11 @@ class FakeScreen:
         self.dialog, self.skipped, self.truncated = "", 0, False  # for the next reads
         self._windows: dict[int, _Window] = {}
         self._fail: dict[Hashable, Literal["before", "after"]] = {}
-        self._dirty = False
+        self.now = 0.0  # a clock of its own: waiting moves it, nothing really sleeps
+        self.notices: list[float] = []  # when the apps changed; a test may add later times
+        self._mark = 0.0  # when the last action began
+        self._arriving: list[tuple[int, str, Element, dict[str, Any]]] = []
+        self.browsers: set[str] = set()  # names of the apps that are web browsers
         self._hung: set[int] = set()
         self.reads = 0  # how many times a window was read
         self.chromium: set[int] = set()  # apps that are Chromium-based
@@ -58,6 +65,7 @@ class FakeScreen:
         self.highlights: list[tuple[Frame, float]] = []  # the rings drawn
         self.highlight_ok = True  # False: the helper cannot start
         self.installed: dict[str, App] = {}  # apps that are installed but not running
+        self.behind: dict[Hashable, int] = {}  # elements under another window, by their app
         self.covered: set[Hashable] = set()  # elements with an overlay on top of them
         self.open_menus: dict[int, tuple[str, Element]] = {}  # a menu open in an app: title, items
         self.shortcuts: dict[tuple[frozenset[str], str], str] = {}  # a menu's key bindings
@@ -79,6 +87,10 @@ class FakeScreen:
         )
         return pid
 
+    def launch_after(self, calls: int, name: str, root: Element, **kw: Any) -> None:
+        """The app starts running after this many more calls of apps()."""
+        self._arriving.append((calls, name, root, kw))
+
     def retitle(self, pid: int, title: str) -> None:
         """The window shows something else now: a new page, a new window."""
         self._windows[pid].title = title
@@ -94,7 +106,7 @@ class FakeScreen:
 
     def change(self, key: Hashable, **fields: Any) -> None:
         """Change a label, value or state later: change("save", name="Pay")."""
-        el = self.alive(key)
+        el = self._find(key)
         assert el is not None, f"no element {key!r}"
         for k, v in fields.items():
             setattr(el, k, v)
@@ -115,6 +127,10 @@ class FakeScreen:
         return self.granted
 
     def apps(self) -> list[App]:
+        due = [a for a in self._arriving if a[0] <= 1]
+        self._arriving = [(n - 1, *rest) for n, *rest in self._arriving if n > 1]  # type: ignore[misc]
+        for _, name, root, kw in due:
+            self.add_app(name, root, **kw)
         return [w.app for w in self._windows.values()]
 
     @property
@@ -156,15 +172,21 @@ class FakeScreen:
         return self.selected.get(pid, "")
 
     def focused(self, pid: int) -> Element | None:
-        return next((e for e in _walk(self._windows[pid].root) if "focused" in e.states), None)
+        found = next((e for e in _walk(self._windows[pid].root) if "focused" in e.states), None)
+        return _now(found) if found else None
 
-    def alive(self, key: Hashable) -> Element | None:
+    def _find(self, key: Hashable) -> Element | None:
         roots = [w.root for w in self._windows.values()] + list(self.menus.values())
         roots += [items for _title, items in self.open_menus.values()]
         return next((el for r in roots for el in _walk(r) if el.key == key), None)
 
+    def alive(self, key: Hashable) -> Element | None:
+        """The element as the system gives it now: no children, but the text inside them."""
+        found = self._find(key)
+        return _now(found) if found else None
+
     def perform(self, key: Hashable, action: str, text: str | None = None) -> Outcome:
-        el = self.alive(key)
+        el = self._find(key)
         if el is not None and action == "double_click" and action not in el.actions:
             return Outcome(Status.NOT_SENT, NO_OPEN)  # the caller may use the pointer instead
         if el is None or action not in el.actions:
@@ -193,18 +215,30 @@ class FakeScreen:
         self._record(Call("pointer", pid, action))
         return Outcome(Status.SENT)
 
-    def settle(self, pid: int, timeout: float) -> Settle:
+    def settle(self, pid: int, timeout: float, wait: bool = False) -> Settle:
+        """Like the real one, on the fake clock: from the last action, or from now with `wait`."""
         if self.still_changing:
             return Settle.STILL_CHANGING
-        changed, self._dirty = self._dirty, False
-        return Settle.CHANGED if changed else Settle.NO_CHANGE
+        t0, first = (self.now, timeout) if wait else (self._mark, 0.15)
+        while (
+            verdict := decide(
+                [t - t0 for t in self.notices if t >= t0], self.now - t0, timeout, first
+            )
+        ) is None:
+            self.now += 0.05
+        self._mark = self.now
+        return verdict
 
-    def capture(self, pid: int) -> bytes:
+    def capture(self, pid: int, title: str = "") -> bytes:
+        self.log.append(Call("capture", pid, title))
         return PNG
 
-    def open(self, target: str) -> Outcome:
-        self._record(Call("open", target))
-        named = next((a for a in self.apps() if a.name == target), None)
+    def is_browser(self, app: App) -> bool:
+        return app.name in self.browsers
+
+    def open(self, target: str, app: App | None = None) -> Outcome:
+        self._record(Call("open", target, app.name if app else ""))
+        named = next((a for a in self.apps() if a.name == (app.name if app else target)), None)
         if named:
             self.activate(named.pid)
         return Outcome(Status.SENT)
@@ -213,6 +247,7 @@ class FakeScreen:
         self.log.append(Call("activate", pid))
         if pid not in self.stuck:
             self.front_pid = pid
+            self.behind = {k: p for k, p in self.behind.items() if p != pid}
 
     def bind(self, combo: str, title: str) -> None:
         """A menu item with this title is bound to the combo."""
@@ -222,15 +257,25 @@ class FakeScreen:
         return self.shortcuts.get(parse(combo))
 
     def find_app(self, name: str) -> App | None:
-        if "/" in name or ".." in name or "\\" in name:
+        if not is_bare_name(name):
             return None
-        running = next((a for a in self.apps() if a.name == name), None)
-        return running or self.installed.get(name)
+        found = [*self.apps(), *self.installed.values()]
+        return next((a for a in found if squash(a.name) == squash(name)), None)
 
-    def highlight(self, frame: Frame, seconds: float) -> bool:
+    def highlight(self, frame: Frame, seconds: float, key: Hashable | None = None) -> bool:
         if self.highlight_ok:
             self.highlights.append((frame, seconds))
         return self.highlight_ok
+
+    def visible(self, key: Hashable, frame: Frame) -> bool:
+        """The centre of the frame is inside the window that holds the element, and nothing covers
+        the element."""
+        x, y, w, h = frame
+        window = next((v for v in self._windows.values() if _holds(v.root, key)), None)
+        if window is None or key in self.behind:
+            return False
+        wx, wy, ww, wh = window.frame
+        return wx <= x + w / 2 <= wx + ww and wy <= y + h / 2 <= wy + wh
 
     def frontmost(self, pid: int) -> bool:
         return self.front_pid == pid
@@ -247,7 +292,8 @@ class FakeScreen:
 
     def _record(self, call: Call) -> None:
         self.log.append(call)
-        self._dirty = True
+        self._mark = self.now
+        self.notices.append(self.now)
 
 
 def _asleep(el: Element) -> Element:
@@ -260,3 +306,14 @@ def _walk(el: Element) -> Iterator[Element]:
     yield el
     for child in el.children:
         yield from _walk(child)
+
+
+def _now(el: Element) -> Element:
+    """What the system tells about one element: no children, but the text inside them."""
+    inner = collect(el.children)
+    texts = tuple(dict.fromkeys([*el.texts, *([inner] if inner else [])]))
+    return replace(el, children=[], name=el.name or inner, texts=texts)
+
+
+def _holds(root: Element, key: Hashable) -> bool:
+    return any(e.key == key for e in _walk(root))

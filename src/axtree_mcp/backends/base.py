@@ -103,9 +103,15 @@ class Backend(Protocol):
         none, or when `name` is not a bare name (a path, "..")."""
         ...
 
-    def highlight(self, frame: Frame, seconds: float) -> bool:
+    def highlight(self, frame: Frame, seconds: float, key: Hashable | None = None) -> bool:
         """Draw a ring around a screen frame for a few seconds, with no input and no focus change.
-        False when it could not be drawn."""
+        With the element's `key`, the window that holds it blurs around the ring. False
+        when it could not be drawn."""
+        ...
+
+    def visible(self, key: Hashable, frame: Frame) -> bool:
+        """Whether the element at the centre of `frame` on the screen is this element or inside it:
+        false when another window covers it."""
         ...
 
     def title(self, pid: int) -> str:
@@ -127,13 +133,22 @@ class Backend(Protocol):
         `target`, what is at the point is checked before the button goes down."""
         ...
 
-    def settle(self, pid: int, timeout: float) -> Settle: ...
-    def capture(self, pid: int) -> bytes:
-        """The window as PNG bytes. Raises NotAvailable where there is no capture yet."""
+    def settle(self, pid: int, timeout: float, wait: bool = False) -> Settle:
+        """Wait for the app to settle after the last action. With `wait`, count from now instead
+        and wait up to `timeout` for a first change."""
         ...
 
-    def open(self, target: str) -> Outcome:
-        """An app name or an address."""
+    def capture(self, pid: int, title: str = "") -> bytes:
+        """The app's window with this title (the largest when it is empty) as PNG bytes. Raises
+        NotAvailable where there is no capture, or the window is not on screen."""
+        ...
+
+    def is_browser(self, app: App) -> bool:
+        """Whether the app is a web browser: it takes http addresses."""
+        ...
+
+    def open(self, target: str, app: App | None = None) -> Outcome:
+        """An app name, or an address, which opens with `app` when one is given."""
         ...
 
     def activate(self, pid: int) -> None: ...

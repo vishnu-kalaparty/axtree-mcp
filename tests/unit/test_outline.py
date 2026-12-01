@@ -37,13 +37,11 @@ def test_saved_trees_become_the_expected_lines(tree: str, text: bool, file: str)
     assert outline(root, RefTable(), root.frame, text).lines == expected(file)
 
 
-def test_what_was_left_out_is_counted_and_a_secure_field_is_flagged():
+def test_what_was_left_out_is_counted():
     form = load_tree("form")
     assert outline(form, RefTable(), form.frame).omitted == 1
-    assert outline(form, RefTable(), form.frame).has_secure_field
     page = load_tree("page")
     assert outline(page, RefTable(), page.frame).omitted == 1  # web content is kept whole
-    assert not outline(page, RefTable(), page.frame).has_secure_field
 
 
 def test_no_window_frame_prunes_nothing():
@@ -92,8 +90,16 @@ def test_a_button_takes_its_text_from_inside():
 
 def test_field_value_is_cut_at_80_in_an_outline_and_600_as_text():
     field = el(Role.FIELD, "Body", value="v" * 700)
-    assert lines(field) == ["[field e1 Body] " + "v" * 80]
-    assert lines(field, text=True) == ["[field e1 Body] " + "v" * 600]
+    assert lines(field) == ["[field e1 Body] " + "v" * 79 + "…"]
+    assert lines(field, text=True) == ["[field e1 Body] " + "v" * 599 + "…"]
+
+
+def test_every_cut_ends_with_an_ellipsis_and_text_mode_keeps_a_thousand():
+    para = el(Role.TEXT, "", value="w" * 1500)
+    button = el(Role.BUTTON, "b" * 300)
+    assert lines(para, text=True) == ["w" * 999 + "…"]
+    assert lines(button) == ["[button e1] " + "b" * 199 + "…"]
+    assert lines(el(Role.TEXT, "", value="short"), text=True) == ["short"]
 
 
 def test_a_field_with_no_label_or_value():
@@ -145,7 +151,7 @@ def test_a_secure_field_is_never_read_and_gets_no_name():
         "[secure field] Password (not read; the user types it)",
         "[button e1] Next",
     ]
-    assert result.has_secure_field and "hunter2" not in "".join(result.lines)
+    assert "hunter2" not in "".join(result.lines)
 
 
 def test_an_element_without_a_key_has_no_name():
@@ -249,7 +255,7 @@ def test_a_sensitive_field_is_never_read_in_either_mode(label: str):
     for text in (False, True):
         result = outline(el(Role.WINDOW, "", field), RefTable(), None, text)
         assert result.lines == [f"[secure field] {label} (not read; the user types it)"]
-        assert result.has_secure_field and "4111" not in "".join(result.lines)
+        assert "4111" not in "".join(result.lines)
 
 
 def test_a_field_with_a_sensitive_tooltip_is_secure_too():

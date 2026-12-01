@@ -29,7 +29,7 @@ def run_and_signal(pid: int, sig: signal.Signals) -> int:
             child.kill()
 
 
-@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
 def test_a_signal_puts_the_value_back_before_the_server_ends(fixture: Fixture, sig):
     code = run_and_signal(fixture.pid, sig)
     assert ax.flag(ax.attr(ax.app_element(fixture.pid), EUI)) is False

@@ -27,7 +27,7 @@ class Waker:
         self._chromium: dict[str, bool] = {}  # by bundle path: one directory look per app
         self._before: dict[int, bool | None] = {}  # the value each app had before we set it
         self._manual: dict[int, bool | None] = {}  # AXManualAccessibility before we wrote it
-        self._hooked = False
+        self._hook()  # at start, on the main thread: a signal handler cannot be set from another
 
     def chromium_based(self, pid: int) -> bool:
         """A bundle holding a renderer helper: Chromium browsers and Electron apps alike."""
@@ -47,7 +47,6 @@ class Waker:
         app = ax.app_element(pid)
         if pid not in self._manual:
             self._manual[pid] = ax.flag(ax.attr(app, _MANUAL))
-            self._hook()
         ax.set_attr(app, _MANUAL, True)
 
     def wake(self, pid: int, page_built: Callable[[], bool]) -> bool:
@@ -59,7 +58,6 @@ class Waker:
         app = ax.app_element(pid)
         if pid not in self._before:
             self._before[pid] = ax.flag(ax.attr(app, _EUI))
-        self._hook()
         ax.set_attr(app, _EUI, True)  # the reply code is not trustworthy here: look for the page
         return self._until(page_built, SECOND_WAIT)
 
@@ -85,11 +83,8 @@ class Waker:
         self._manual.clear()
 
     def _hook(self) -> None:
-        if self._hooked:
-            return
-        self._hooked = True
         atexit.register(self.close)
-        for sig in (signal.SIGTERM, signal.SIGINT):
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             try:
                 previous = signal.getsignal(sig)
                 signal.signal(sig, self._on_signal(previous))

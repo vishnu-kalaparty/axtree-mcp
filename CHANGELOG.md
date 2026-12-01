@@ -10,7 +10,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Read modes `outline`, `text`, `menu` and `selection`, a `find` search over the whole window, and a `wait` for the window to change.
 - Short replies: a second read of the same window says `unchanged` or gives only the lines that changed, and an action ends with the lines it changed.
 - Element names such as `e12` that never move to another element.
-- Actions `press`, `type`, `focus`, `set_value`, `scroll_to`, `right_click`, `double_click` and `show`, and up to 12 steps in one call. There is no hover and no drag. The pointer is a fallback click with a check of the element at the point.
+- Actions `press`, `type`, `focus`, `set_value`, `scroll_to`, `right_click`, `double_click` and `show`, and up to 12 steps in one call. There is no hover and no drag. The pointer is a fallback double click with a check of the element at the point.
+- `ax_key` takes the app to press in. `ax_open` opens an address in the installed app of that name, and `web` opens the site in the browser instead.
+- Text replies mark every cut with an ellipsis, cut a line of page text at 1,000 characters and a reply at about 20,000. `find` matches lines that hold every word, in the page text too.
 - Reply outcomes `Done`, `Not sent`, `May have been sent`, `Refused` and `Not done`. A press is never repeated.
 - Label rules that rate a control as routine, ask first or refuse, with look-alike letter and invisible character folding.
 - Key rules by key code for modified Return, Cmd+Delete, bare Return, bare Delete, single keys and Cmd+V, a shortcut rated by its menu item, and refusal to type into password, card and code fields.

@@ -1,6 +1,14 @@
 import pytest
 
-from axtree_mcp.core.text import clean_line, sanitize, strip_controls, wrap
+from axtree_mcp.core.text import (
+    cap_lines,
+    clean_line,
+    is_bare_name,
+    sanitize,
+    squash,
+    strip_controls,
+    wrap,
+)
 from support import read_lines
 
 
@@ -50,3 +58,16 @@ def test_no_text_can_close_the_tag(s: str):
     assert out.startswith('<window app="') and out.endswith("\n</window>")
     assert out.count("<") == 2 and out.count(">") == 2
     assert out.split("\n")[0].count('"') == 4
+
+
+def test_cap_lines_keeps_whole_lines_and_counts_the_rest():
+    lines = ["a" * 100] * 10
+    assert cap_lines(lines, 10_000) == lines
+    out = cap_lines(lines, 350)
+    assert out == [*lines[:3], "(7 more lines; use find)"]
+    assert cap_lines(["a" * 500], 100) == ["a" * 500]  # the first line is always whole
+
+
+def test_squash_and_bare_names():
+    assert squash("Day One") == squash("dayone") == "dayone"
+    assert is_bare_name("Day One") and not any(map(is_bare_name, ["", "a/b", "a\\b", "..", "x..y"]))

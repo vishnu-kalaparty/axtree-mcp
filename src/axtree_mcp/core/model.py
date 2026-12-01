@@ -20,7 +20,6 @@ class Element:
     actions: tuple[str, ...] = ()
     children: list["Element"] = field(default_factory=list)
     key: Hashable | None = None  # the backend's identity for it; None when it cannot be addressed
-    landmark: str = ""  # "", navigation, footer or complementary
     selectable: bool = False  # a list option that a press picks
     texts: tuple[str, ...] = ()  # every other text it exposes: tooltip, description, inner text
     context: str = ""  # the text of the dialog, sheet or alert around it; "" outside one

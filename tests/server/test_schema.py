@@ -42,9 +42,9 @@ async def test_each_description_fits_the_client_limit_and_the_total_is_printed()
     assert all(0 < n < LIMIT for n in sizes.values())
 
 
-async def test_the_instructions_are_at_most_70_words():
+async def test_the_instructions_are_at_most_90_words():
     async with session(world()) as c:
-        assert 0 < len((c.instructions or "").split()) <= 70
+        assert 0 < len((c.instructions or "").split()) <= 90
 
 
 async def test_steps_are_capped_in_the_schema():

@@ -149,3 +149,60 @@ async def test_ax_show_is_not_registered_when_ax_act_is():
     w = world()
     async with session(w) as c:
         assert "ax_show" not in {t.name for t in (await c.list_tools()).tools}
+
+
+async def test_a_ring_is_one_highlight_call_and_changes_nothing_else():
+    w = world()
+    framed(w)
+    async with session(w, "once") as c:
+        before = w.fake.highlights[:]
+        out = await call(c, "ax_act", ref=await ref(c, "Send"), action="show")
+    assert before == [] and len(w.fake.highlights) == 1 and w.presses() == 0
+    assert w.activations() == [] and out.endswith(" It is ringed on screen.")
+
+
+# ring only what the user can see
+
+
+async def test_a_visible_element_is_rung_at_once_and_nothing_comes_forward():
+    w = world()
+    framed(w)
+    async with session(w) as c:
+        out = await call(c, "ax_act", ref=await ref(c, "Save"), action="show")
+    assert out.endswith(" It is ringed on screen.") and len(w.fake.highlights) == 1
+    assert w.activations() == []
+
+
+async def test_a_covered_element_is_shown_after_its_app_is_brought_forward():
+    w = world()
+    framed(w)
+    w.fake.activate(w.term)
+    w.fake.behind["save"] = w.mail
+    async with session(w) as c:
+        out = await call(c, "ax_act", ref=await ref(c, "Save"), action="show")
+    assert out.endswith(" It is ringed on screen.") and len(w.fake.highlights) == 1
+    assert w.fake.front_pid == w.mail
+
+
+async def test_a_covered_element_that_stays_covered_is_not_rung_and_says_so():
+    w = world()
+    framed(w)
+    w.fake.activate(w.term)
+    w.fake.stuck.add(w.mail)
+    w.fake.behind["save"] = w.mail
+    async with session(w) as c:
+        out = await call(c, "ax_act", ref=await ref(c, "Save"), action="show")
+    assert out == "1. Not shown: Save is not visible on screen." and w.fake.highlights == []
+
+
+async def test_a_refusal_for_a_covered_control_does_not_bring_anything_forward_or_ring():
+    w = world()
+    framed(w)
+    w.fake.activate(w.term)
+    w.fake.behind["pay"] = w.mail
+    before = len(w.activations())
+    async with session(w) as c:
+        out = await call(c, "ax_act", ref=await ref(c, "Pay now"), action="press")
+    assert out.startswith("1. Refused: “Pay now” moves money.")
+    assert out.endswith(" It is behind other windows.") and w.fake.highlights == []
+    assert len(w.activations()) == before and w.fake.front_pid == w.term

@@ -23,17 +23,13 @@ class RefTable:
         self._names: dict[Hashable, str] = {}
         self._refs: dict[str, Ref] = {}
         self._labels: dict[str, str] = {}
-        self._pid = 0
 
-    def begin(self, pid: int) -> None:
-        """Start a read of this app. Names stay usable across reads and apps: only the backend
-        can say an element is gone."""
-        self._pid = pid
-
-    def name(self, key: Hashable, kind: str, label: str) -> str:
+    def name(self, key: Hashable, kind: str, label: str, pid: int) -> str:
+        """The element's name, made on first sight. Names stay usable across reads and apps: only
+        the backend can say an element is gone."""
         if key not in self._names:
             self._names[key] = f"e{len(self._names) + 1}"
-            self._refs[self._names[key]] = Ref(key, self._pid)
+            self._refs[self._names[key]] = Ref(key, pid)
         name = self._names[key]
         self._labels[name] = f"{kind} \u201c{app_text(label, 60)}\u201d"
         return name

@@ -66,3 +66,59 @@ async def test_a_running_private_app_is_refused_too():
     async with session(w) as c:
         out = await call(c, "ax_open", target="Vault")
     assert out == "Refused: Vault is a private app." and opened(w) == []
+
+
+def opened_with(w) -> list[str]:
+    return [x.action for x in opened(w)]
+
+
+async def test_an_address_opens_with_the_installed_app_of_the_site():
+    w = world()
+    installed(w, "Slack", "com.tinyspeck.slackmacgap")
+    async with session(w) as c:
+        out = await call(c, "ax_open", target="https://app.slack.com/client")
+    assert out.startswith("Done: opened https://app.slack.com/client. The installed app Slack")
+    assert opened_with(w) == ["Slack"]
+
+
+async def test_names_are_compared_in_lower_case_and_without_spaces():
+    w = world()
+    installed(w, "Day One", "com.bloombuilt.dayone-mac")
+    async with session(w) as c:
+        await call(c, "ax_open", target="https://dayone.me/")
+    assert opened_with(w) == ["Day One"]
+
+
+async def test_web_opens_the_site_in_the_browser_anyway():
+    w = world()
+    installed(w, "Slack", "x.slack")
+    async with session(w) as c:
+        out = await call(c, "ax_open", target="https://slack.com/", web=True)
+    assert "installed app" not in out and opened_with(w) == [""]
+
+
+async def test_a_browser_is_never_the_app_for_its_own_site():
+    w = world()
+    installed(w, "Brave", "com.brave.browser")
+    w.fake.browsers.add("Brave")
+    async with session(w) as c:
+        await call(c, "ax_open", target="https://brave.com/")
+    assert opened_with(w) == [""]
+
+
+async def test_an_address_of_no_installed_app_goes_to_the_browser():
+    w = world()
+    async with session(w) as c:
+        out = await call(c, "ax_open", target="https://example.com/")
+    assert "installed app" not in out and opened_with(w) == [""]
+
+
+async def test_the_policy_judges_the_app_as_it_would_by_name():
+    w = world(Policy(apps=frozenset({"Mail"})))
+    installed(w, "Slack", "x.slack")
+    async with session(w) as c:
+        out = await call(c, "ax_open", target="https://slack.com/")
+        assert out.startswith("Refused: Slack is not in the allowed apps.")
+        assert "web" in out and opened(w) == []
+        await call(c, "ax_open", target="https://slack.com/", web=True)
+    assert opened_with(w) == [""]

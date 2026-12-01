@@ -80,6 +80,12 @@ def is_bare_return(combo: str) -> bool:
     return not mods and _is(key, RETURN)
 
 
+def presses_default(combo: str) -> bool:
+    """Return, Enter or Space alone: in a dialog, the default button takes it."""
+    mods, key = parse(combo)
+    return not mods and (_is(key, RETURN) or _is(key, SPACE))
+
+
 def types_text(combo: str) -> bool:
     """Whether the key types or pastes text: a plain character (shift allowed) or Cmd+V.
     Refused in a password field."""
@@ -96,6 +102,17 @@ def looks_like_address(value: str) -> bool:
     """A web address: with a scheme, or www., or a host followed by a path or a port. A bare
     "file.txt" is not one."""
     return bool(_ADDRESS.match(value.strip()))
+
+
+_OTHER_SCHEME = re.compile(
+    r"^(?!https?:)[a-z][a-z0-9+.-]*://\S+$|^(?:file|javascript|data):\S+$", re.I
+)
+
+
+def opens_other_scheme(focused: Element) -> bool:
+    """A field that holds an address ax_open would not open (file:, javascript: ...): Return in a
+    browser's address bar would open it."""
+    return focused.role is Role.FIELD and bool(_OTHER_SCHEME.match(focused.value.strip()))
 
 
 def rate_return(focused: Element | None) -> tuple[Verdict, str]:

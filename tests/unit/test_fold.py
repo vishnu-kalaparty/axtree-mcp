@@ -1,4 +1,4 @@
-from axtree_mcp.core.fold import kind, region_name, region_note, region_unchanged, replacing, runs
+from axtree_mcp.core.fold import kind, runs
 
 
 def link(i: int) -> str:
@@ -54,26 +54,3 @@ def test_a_run_after_other_lines_still_folds():
 def test_kinds():
     assert kind("[link e1] a") == "link" and kind("[field e2 Name]") == "field"
     assert kind("# H") == "#" and kind("page: x") == "" and kind("[button] Save") == "button"
-
-
-def test_region_unchanged_text_folds_changed_or_empty_does_not():
-    assert region_unchanged("a\nb", "a\nb")
-    assert not region_unchanged("a", "b")
-    assert not region_unchanged(None, "a")
-    assert not region_unchanged("", "")
-
-
-def test_region_names_and_the_one_line():
-    assert region_name("navigation") == "navigation" and region_name("footer") == "footer"
-    assert region_name("complementary") == "complementary"
-    assert region_name("main") is None and region_name("") is None
-    assert region_note("navigation", 40) == "(navigation unchanged, 40 items)"
-
-
-def test_region_lines_replaced_in_place():
-    assert replacing(["a", "b", "c", "d"], [(range(1, 3), "x")]) == ["a", "x", "d"]
-    assert replacing(["a", "b", "c", "d"], [(range(0, 1), "x"), (range(2, 4), "y")]) == [
-        "x",
-        "b",
-        "y",
-    ]

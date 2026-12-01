@@ -13,6 +13,7 @@ from Foundation import NSURL
 
 from axtree_mcp.backends.base import App
 from axtree_mcp.backends.macos import ax
+from axtree_mcp.core.text import is_bare_name, squash
 
 
 def _app(r: NSRunningApplication) -> App:
@@ -26,9 +27,23 @@ def _app(r: NSRunningApplication) -> App:
 
 
 def running() -> list[App]:
-    """Regular apps: the ones with a window and a Dock icon."""
-    apps = NSWorkspace.sharedWorkspace().runningApplications()
-    return [_app(r) for r in apps if r.activationPolicy() == NSApplicationActivationPolicyRegular]
+    """Regular apps: the ones with a window and a Dock icon. A process with no run loop keeps a
+    stale list of them, so the pids come from the window server as well, and each one is looked
+    up afresh."""
+    opts = Quartz.kCGWindowListOptionAll | Quartz.kCGWindowListExcludeDesktopElements
+    seen = Quartz.CGWindowListCopyWindowInfo(opts, Quartz.kCGNullWindowID) or []
+    pids = {int(w["kCGWindowOwnerPID"]) for w in seen}
+    pids |= {
+        int(r.processIdentifier()) for r in NSWorkspace.sharedWorkspace().runningApplications()
+    }
+    found = (NSRunningApplication.runningApplicationWithProcessIdentifier_(p) for p in sorted(pids))
+    return [
+        _app(r)
+        for r in found
+        if r is not None
+        and not r.isTerminated()
+        and r.activationPolicy() == NSApplicationActivationPolicyRegular
+    ]
 
 
 def _parent(pid: int) -> int:
@@ -95,48 +110,67 @@ APP_FOLDERS = (
 )
 
 
+def _info(path: Path) -> dict:
+    try:
+        return plistlib.loads((path / "Contents" / "Info.plist").read_bytes())
+    except (OSError, plistlib.InvalidFileException, ValueError):
+        return {}
+
+
 def _installed(name: str) -> tuple[Path, str] | None:
     """The app's folder and bundle id, if its bare name matches an entry in an application folder.
     The match is against a listing, so no path the model wrote is ever built into a location."""
-    if not name or "/" in name or "\\" in name or ".." in name:
+    if not is_bare_name(name):
         return None
-    wanted = f"{name}.app".casefold()
     for folder in APP_FOLDERS:
         try:
             entries = os.listdir(folder)
         except OSError:
             continue
         for entry in entries:
-            if entry.casefold() == wanted:
+            if entry.endswith(".app") and squash(entry[:-4]) == squash(name):
                 path = Path(folder) / entry
-                try:
-                    info = plistlib.loads((path / "Contents" / "Info.plist").read_bytes())
-                except (OSError, plistlib.InvalidFileException, ValueError):
-                    info = {}
-                return path, str(info.get("CFBundleIdentifier", ""))
+                return path, str(_info(path).get("CFBundleIdentifier", ""))
     return None
 
 
 def find_app(name: str) -> App | None:
-    """A running or installed app by its bare name. Nothing is launched."""
-    if not name or "/" in name or "\\" in name or ".." in name:
+    """A running or installed app by its bare name, spaces and case aside. Nothing is launched."""
+    if not is_bare_name(name):
         return None
-    running_now = next((a for a in running() if a.name.lower() == name.lower()), None)
+    running_now = next((a for a in running() if squash(a.name) == squash(name)), None)
     if running_now is not None:
         return running_now
     found = _installed(name)
-    return App(0, name, found[1]) if found else None
+    return App(0, found[0].stem, found[1]) if found else None
 
 
-def open_target(target: str) -> str | None:
-    """Open an address or an app by name. None when it was sent, else the reason it was not."""
+def is_browser(app: App) -> bool:
+    """Whether the app lists http among the address schemes it takes."""
+    found = _installed(app.name)
+    kinds = _info(found[0]).get("CFBundleURLTypes", []) if found else []
+    return any("http" in t.get("CFBundleURLSchemes", []) for t in kinds)
+
+
+def open_target(target: str, app: App | None = None) -> str | None:
+    """Open an address (with `app`, when given) or an app by name. None when it was sent, else the
+    reason it was not."""
     workspace = NSWorkspace.sharedWorkspace()
     if "://" in target:
         url = NSURL.URLWithString_(target)
-        return (
-            None if url is not None and workspace.openURL_(url) else "the system would not open it"
-        )
-    running_now = next((a for a in running() if a.name.lower() == target.lower()), None)
+        if url is None:
+            return "the system would not open it"
+        found = _installed(app.name) if app else None
+        if app and found is None:
+            return f"no app called {app.name} was found"
+        if found:
+            config = AppKit.NSWorkspaceOpenConfiguration.configuration()
+            workspace.openURLs_withApplicationAtURL_configuration_completionHandler_(
+                [url], NSURL.fileURLWithPath_(str(found[0])), config, None
+            )
+            return None
+        return None if workspace.openURL_(url) else "the system would not open it"
+    running_now = next((a for a in running() if squash(a.name) == squash(target)), None)
     if running_now is not None:
         activate(running_now.pid)
         return None

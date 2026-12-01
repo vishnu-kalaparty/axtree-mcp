@@ -9,7 +9,7 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 from mcp.server.mcpserver import Context
 from mcp.types import (
@@ -30,6 +30,13 @@ Fingerprint = tuple[str, ...]  # what the user was asked about: role, label, rea
 LAST_LEGACY = "2025-11-25"
 
 
+class Stop(NamedTuple):
+    """The reply that ends a step. `hand_off`: the user has to do this one themselves."""
+
+    reply: str
+    hand_off: bool = False
+
+
 @dataclass(frozen=True)
 class Question:
     what: str  # "Press “Send”"
@@ -40,6 +47,7 @@ class Question:
     grantable: bool = True
     label: str = ""  # for the reply when the client cannot show the question
     named_app: bool = True  # whether the question says which app
+    address: str = ""  # a web address, shown whole on a line of its own
 
     @property
     def message(self) -> str:
@@ -48,6 +56,8 @@ class Question:
         lines = [f"{app_text(self.what, 120)}{where}?", f"Asked because {why}."]
         if self.title:
             lines.insert(1, f"Window: {app_text(self.title)}")
+        if self.address:
+            lines.insert(1, f"Address: {app_text(self.address, 2000)}")
         return "\n".join(lines)
 
     @property
@@ -95,8 +105,8 @@ async def gate(
     carry: dict[str, Any],
     req: list[Any],
     recheck: Callable[[], Fingerprint | None],
-) -> bool | str | InputRequiredResult:
-    """True: go ahead. A string: stop with this reply. InputRequiredResult: return it as it is.
+) -> bool | Stop | InputRequiredResult:
+    """True: go ahead. A Stop: end with its reply. InputRequiredResult: return it as it is.
 
     `carry` is what the tool needs to pick up again (its step number and the lines so far).
     `req` is the request the user is asked about: the retry must be the same one."""
@@ -104,12 +114,12 @@ async def gate(
         answer, token, asked = resume.answer, resume.data["tok"], resume.data["fp"]
         now = q.fp
         if not st.ask_answered(token, q.app, answer.action == "accept"):
-            return replies.REPLAYED
+            return Stop(replies.REPLAYED)
         if resume.data.get("req") != req:
-            return replies.CHANGED_REQUEST
+            return Stop(replies.CHANGED_REQUEST)
     else:
         if not can_ask(ctx):
-            return replies.no_channel(q.label)
+            return Stop(replies.no_channel(q.label), True)
         token = st.ask_started()
         if (ctx.protocol_version or "") > LAST_LEGACY:
             state = json.dumps({**carry, "tok": token, "fp": q.fp, "req": req})
@@ -121,11 +131,11 @@ async def gate(
         asked, now = q.fp, recheck()
         st.ask_answered(token, q.app, answer.action == "accept")
     if answer.action == "cancel":  # closed with no answer: nobody declined
-        return replies.CLOSED
+        return Stop(replies.CLOSED, True)
     if answer.action != "accept":
-        return replies.DECLINED
+        return Stop(replies.DECLINED)
     if asked is not None and list(asked) != list(now or ()):
-        return replies.CHANGED
+        return Stop(replies.CHANGED)
     if q.app and q.grantable and (answer.content or {}).get("scope", "once") != "once":
         st.grant(q.app)
     return True

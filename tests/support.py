@@ -43,7 +43,6 @@ def load_tree(name: str) -> Element:
             tuple(d.get("actions", [])),
             [build(c) for c in d.get("children", [])],
             d["key"] if "key" in d else next(counter),
-            d.get("landmark", ""),
             d.get("selectable", False),
         )
 

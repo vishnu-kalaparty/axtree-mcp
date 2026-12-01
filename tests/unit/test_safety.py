@@ -94,6 +94,7 @@ def test_the_labels_that_dismiss_are_found_after_normalizing():
 def test_composer_and_search_words():
     assert is_composer(["Message"]) and is_composer(["Write a reply"]) and is_composer(["Tweet"])
     assert not is_composer(["Description"]) and not is_composer(["Postal code"])
+    assert is_composer(["iMessage"]) and is_composer(["Messages"]) and is_composer(["Chatroom"])
     assert is_search(["Search"]) and is_search(["Find in page"]) and is_search(["Filter items"])
     assert not is_search(["Name"])
 

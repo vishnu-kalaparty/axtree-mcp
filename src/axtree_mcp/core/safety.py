@@ -83,7 +83,8 @@ def _words(words: Iterable[str]) -> re.Pattern[str]:
 
 _FINAL_RE, _MONEY_RE = _words(_FINAL), _words(_MONEY)
 _FINAL_CJK, _MONEY_CJK = tuple(map(normalize, _FINAL_CJK)), tuple(map(normalize, _MONEY_CJK))
-_COMPOSER = _words("message reply comment chat post send tweet".split())
+# inside words too (iMessage, Messages); "post" only as a word, so "Postal code" is not one
+_COMPOSER = re.compile("message|reply|comment|chat|send|tweet|(?<![^\\W_])post(?![^\\W_])")
 _SEARCH = _words("search find filter".split())
 _SENSITIVE = _words(
     [

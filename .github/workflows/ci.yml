@@ -3,6 +3,7 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -11,8 +12,8 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - run: uv sync --locked
       # The macOS packages are not installed here, so pyright runs in the macOS job only.
       - run: uv run ruff check
@@ -22,12 +23,21 @@ jobs:
   macos:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - run: uv sync --locked
       - run: uv run ruff check
       - run: uv run ruff format --check
       - run: uv run pyright
       - run: uv run pytest tests/unit tests/server
-      # These skip themselves when the runner has no Accessibility permission.
-      - run: uv run pytest tests/macos
+      # These skip themselves when the runner has no Accessibility permission or no screen, but
+      # a run in which every one of them skipped proves nothing, so it fails.
+      - run: uv run pytest tests/macos --junitxml=macos.xml
+      - name: At least one macOS test ran
+        run: |
+          uv run python - <<'PY'
+          import xml.etree.ElementTree as ET
+          suite = ET.parse("macos.xml").getroot().find("testsuite")
+          ran = int(suite.get("tests")) - int(suite.get("skipped"))
+          assert ran > 0, "every macOS test was skipped"
+          PY

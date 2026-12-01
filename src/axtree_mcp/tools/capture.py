@@ -5,7 +5,7 @@ from mcp.server.mcpserver import Context, Image
 from mcp.types import InputRequiredResult, ToolAnnotations
 
 from axtree_mcp import replies
-from axtree_mcp.asks import Question, gate, load_resume
+from axtree_mcp.asks import Question, Stop, gate, load_resume
 from axtree_mcp.backends.base import NotAvailable
 from axtree_mcp.state import State
 
@@ -21,19 +21,25 @@ def register(mcp: MCPServer, st: State) -> None:
         ax_read could not read. It costs the most and shows everything in the window, so the
         user is asked each time. Use ax_read first."""
         resume = load_resume(ctx)
+
+        def stop(reply: str) -> str:  # the retry ends before its answer is used: close the question
+            if resume:
+                st.drop(resume.data["tok"])
+            return reply
+
         # on the retry the host app may be in front: the app asked about is in the request state
         if resume:  # the app asked about, and only that app
             target = st.app(resume.data["pid"])
             if target is None or target.started != resume.data.get("started"):
-                return replies.GONE
+                return stop(replies.GONE)
         else:
             target = st.pick(app)
         if isinstance(target, str):
-            return target
+            return stop(target)
         if st.policy.is_private(target):
-            return f"{target.name} is a private app: it is not captured."
+            return stop(f"{target.name} is a private app: it is not captured.")
         if why := st.policy.block(target, acting=False):
-            return replies.refused(why)
+            return stop(replies.refused(why))
         if st.policy.confirm != "none":
             q = Question(
                 "Take a picture", target, st.title(target),
@@ -49,9 +55,11 @@ def register(mcp: MCPServer, st: State) -> None:
                 [target.pid],
                 lambda: None,
             )
-            if isinstance(verdict, InputRequiredResult | str):
+            if isinstance(verdict, InputRequiredResult):
                 return verdict
+            if isinstance(verdict, Stop):
+                return verdict.reply
         try:
-            return Image(data=st.backend.capture(target.pid), format="png")
+            return Image(data=st.backend.capture(target.pid, st.title(target)), format="png")
         except NotAvailable as why:
             return str(why) or "Capture is not available on this system. Use ax_read."

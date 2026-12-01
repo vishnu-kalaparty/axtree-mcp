@@ -18,18 +18,21 @@ from axtree_mcp.core.roles import Role
 from axtree_mcp.core.text import wrap
 
 WINDOWS = Path(__file__).parent / "windows"
-PATCH, LONGEST_SIDE, MAX_PATCHES = 28, 1568, 1568
+PATCH = 28
+STANDARD = (1568, 1568)  # longest side in pixels, most patches: the usual image size
+HIGH = (2576, 4784)  # the same, for a model that takes high-resolution images
 
 
-def screenshot_tokens(width: int, height: int) -> int:
-    """The published rule: ceil(w/28) * ceil(h/28), after the image is resized to fit 1,568 px on
-    its long side and, if it still needs more than 1,568 patches, shrunk until it does not."""
+def screenshot_tokens(width: int, height: int, tier: tuple[int, int] = STANDARD) -> int:
+    """The published rule: ceil(w/28) * ceil(h/28), after the image is resized to fit the tier's
+    long side and, if it still needs more patches than the tier allows, shrunk until it does not."""
+    longest, most = tier
     long_side = max(width, height)
-    for side in range(min(long_side, LONGEST_SIDE), 0, -1):
+    for side in range(min(long_side, longest), 0, -1):
         w = max(1, round(width * side / long_side))
         h = max(1, round(height * side / long_side))
         patches = math.ceil(w / PATCH) * math.ceil(h / PATCH)
-        if patches <= MAX_PATCHES:
+        if patches <= most:
             return patches
     return 1
 
@@ -45,14 +48,13 @@ def element_from_dict(d: dict[str, Any], counter: itertools.count | None = None)
         tuple(d.get("actions", [])),
         [element_from_dict(c, counter) for c in d.get("children", [])],
         next(counter),
-        d.get("landmark", ""),
         d.get("selectable", False),
     )
 
 
 def element_to_dict(el: Element) -> dict[str, Any]:
     d: dict[str, Any] = {"role": el.role.value}
-    for name in ("name", "value", "landmark"):
+    for name in ("name", "value"):
         if getattr(el, name):
             d[name] = getattr(el, name)
     if el.states:
@@ -108,6 +110,7 @@ def sizes(window: dict[str, Any]) -> dict[str, int | None]:
     tree = element_from_dict(window["tree"])
     out: dict[str, int | None] = {
         "screenshot_tokens": screenshot_tokens(*window["pixels"]),
+        "screenshot_high_tokens": screenshot_tokens(*window["pixels"], tier=HIGH),
         "raw_chars": len(raw_tree(tree)),
         "outline_chars": len(outline_read(tree)),
         "text_chars": len(text_read(tree)),

@@ -19,6 +19,7 @@ from axtree_mcp.backends.macos import (
     capture,
     highlight,
     input,
+    now,
     observer,
     permission,
     reader,
@@ -34,6 +35,7 @@ class MacBackend:
         self._observers: dict[int, observer.Observer] = {}
         self._mark = time.monotonic()  # when the last action began
         self._waker = Waker()
+        ax.limit_calls()
 
     def _watch(self, pid: int) -> observer.Observer:
         if pid not in self._observers:
@@ -56,17 +58,22 @@ class MacBackend:
         return apps.parent_names()
 
     def shortcut_title(self, pid: int, combo: str) -> str | None:
-        return reader.shortcut_title(pid, combo)
+        return now.shortcut_title(pid, combo)
 
     def find_app(self, name: str) -> App | None:
-        """A running app (as this backend lists them), else an installed one; nothing launches."""
-        if not name or "/" in name or "\\" in name or ".." in name:
-            return None
-        running = next((a for a in self.apps() if a.name.lower() == name.lower()), None)
-        return running or apps.find_app(name)
+        """A running app, else an installed one; nothing launches."""
+        return apps.find_app(name)
 
-    def highlight(self, frame: Frame, seconds: float) -> bool:
-        return highlight.start(frame, seconds) is not None
+    def is_browser(self, app: App) -> bool:
+        return apps.is_browser(app)
+
+    def highlight(self, frame: Frame, seconds: float, key: Hashable | None = None) -> bool:
+        window = ax.window_frame(key.el) if isinstance(key, ax.Key) else None
+        return highlight.start(frame, seconds, window) is not None
+
+    def visible(self, key: Hashable, frame: Frame) -> bool:
+        x, y, w, h = frame
+        return isinstance(key, ax.Key) and ax.hit_is((x + w / 2, y + h / 2), key.el)
 
     def frontmost(self, pid: int) -> bool:
         return apps.is_frontmost(pid)
@@ -89,13 +96,12 @@ class MacBackend:
 
     def title(self, pid: int) -> str:
         app = ax.app_element(pid)
-        with ax.timeout():
-            for name in ("AXFocusedWindow", "AXMainWindow"):
-                win = ax.attr(app, name)
-                if not isinstance(win, ax.Failed | ax.Absent):
-                    return ax.text(ax.attr(win, "AXTitle"))
-            first = ax.items(ax.attr(app, "AXWindows"))[:1]
-            return ax.text(ax.attr(first[0], "AXTitle")) if first else ""
+        for name in ("AXFocusedWindow", "AXMainWindow"):
+            win = ax.attr(app, name)
+            if not isinstance(win, ax.Failed | ax.Absent):
+                return ax.text(ax.attr(win, "AXTitle"))
+        first = ax.items(ax.attr(app, "AXWindows"))[:1]
+        return ax.text(ax.attr(first[0], "AXTitle")) if first else ""
 
     def read(self, pid: int) -> Snapshot:
         self._watch(pid)  # notices from now on, so a later settle has something to go by
@@ -105,12 +111,11 @@ class MacBackend:
         return reader.read(pid, name)
 
     def focused(self, pid: int) -> Element | None:
-        with ax.timeout():
-            el = ax.attr(ax.app_element(pid), "AXFocusedUIElement")
-        return None if isinstance(el, ax.Failed | ax.Absent) else reader.element_now(el)
+        el = ax.attr(ax.app_element(pid), "AXFocusedUIElement")
+        return None if isinstance(el, ax.Failed | ax.Absent) else now.element_now(el, True)
 
     def alive(self, key: Hashable) -> Element | None:
-        return reader.element_now(key.el, context=True) if isinstance(key, ax.Key) else None
+        return now.element_now(key.el, context=True) if isinstance(key, ax.Key) else None
 
     def perform(self, key: Hashable, action: str, text: str | None = None) -> Outcome:
         if not isinstance(key, ax.Key):
@@ -136,24 +141,23 @@ class MacBackend:
             return Outcome(Status.NOT_SENT, "something else is at that spot now")
         return Outcome(Status.SENT)
 
-    def settle(self, pid: int, timeout: float) -> Settle:
-        return observer.settle(self._watch(pid), self._mark, timeout)
+    def settle(self, pid: int, timeout: float, wait: bool = False) -> Settle:
+        watch = self._watch(pid)
+        if wait:  # counted from now, and the first change may take the whole time
+            return observer.settle(watch, time.monotonic(), timeout, timeout)
+        return observer.settle(watch, self._mark, timeout)
 
     def menu(self, pid: int, deep: bool) -> Element:
-        return reader.read_menu(pid, deep)
+        return now.read_menu(pid, deep)
 
     def selection(self, pid: int) -> str:
-        return reader.selected_text(pid)
+        return now.selected_text(pid)
 
-    def capture(self, pid: int) -> bytes:
-        return capture.png(pid)
+    def capture(self, pid: int, title: str = "") -> bytes:
+        return capture.png(pid, title)
 
-    def open(self, target: str) -> Outcome:
-        named = next((a for a in self.apps() if a.name.lower() == target.lower()), None)
-        if named is not None and "://" not in target:  # a running app: bring it forward
-            apps.activate(named.pid)
-            return Outcome(Status.SENT)
-        why = apps.open_target(target)
+    def open(self, target: str, app: App | None = None) -> Outcome:
+        why = apps.open_target(target, app)
         return Outcome(Status.NOT_SENT, why) if why else Outcome(Status.SENT)
 
     def activate(self, pid: int) -> None:

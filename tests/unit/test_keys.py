@@ -5,6 +5,7 @@ from axtree_mcp.core.keys import (
     KeyRisk,
     is_bare_return,
     looks_like_address,
+    opens_other_scheme,
     parse,
     rate,
     rate_return,
@@ -149,3 +150,21 @@ def test_what_looks_like_a_web_address(value: str, yes: bool):
 )  # fmt: skip
 def test_the_key_table_after_delete_single_keys_and_paste(combo: str, risk: KeyRisk):
     assert rate(combo) is risk
+
+
+@pytest.mark.parametrize(
+    ("value", "other"),
+    [
+        ("file:///etc/passwd", True),
+        ("javascript:alert(1)", True),
+        ("ftp://host/x", True),
+        ("https://example.com", False),
+        ("example.com", False),
+        ("see://this and that", False),
+    ],
+)
+def test_a_field_holding_an_address_ax_open_would_refuse(value: str, other: bool):
+    from axtree_mcp.core.model import Element
+    from axtree_mcp.core.roles import Role
+
+    assert opens_other_scheme(Element(Role.FIELD, "Address", value)) is other

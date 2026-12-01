@@ -4,6 +4,7 @@ import argparse
 import sys
 from collections.abc import Callable
 
+from axtree_mcp import replies
 from axtree_mcp.backends.base import Backend
 from axtree_mcp.policy import Policy
 
@@ -114,5 +115,8 @@ def main(argv: list[str] | None = None, backend: Backend | None = None) -> int:
         return 1
     from axtree_mcp.server import build
 
+    if not backend.permission():  # say it once, on stderr: stdout belongs to the protocol
+        host = backend.host_app()
+        print(replies.no_grant(host.name if host else None), file=sys.stderr)
     build(backend, policy).run()
     return 0

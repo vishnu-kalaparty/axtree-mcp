@@ -8,7 +8,7 @@ The same window, given to a model in five ways, measured in size. No model is in
 
 | Encoding | What is measured |
 |---|---|
-| Screenshot | tokens by the published rule `ceil(w/28) * ceil(h/28)`, after resizing to fit 1,568 px on the long side |
+| Screenshot | tokens by the published rule `ceil(w/28) * ceil(h/28)`, after resizing to fit 1,568 px on the long side (and at most 1,568 patches); and the high-resolution tier, 2,576 px and at most 4,784 patches |
 | Raw tree | the whole element tree as compact JSON |
 | Outline | the `ax_read` outline reply, wrapped as it is sent |
 | Text | the `ax_read` text reply, wrapped as it is sent |
@@ -28,6 +28,7 @@ never include one.
 
 - Say how each number was obtained: counted (characters, the screenshot rule) or estimated
   (tokens of text are characters / 4, and are labelled as an estimate).
-- Every number carries its date and the commit it was measured at.
+- Every number carries its date and the commit it was measured at, with `-dirty` after the commit when the tree had changes.
+- The size of the tool list (the instructions and every tool definition, which a client loads once per session) is stated in characters and estimated tokens.
 - Name what a window is: the fixture is WebKit and AppKit, not Chromium or Electron.
 - Do not put these numbers in the README. Link here.

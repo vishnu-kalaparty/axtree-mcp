@@ -1,6 +1,6 @@
 import pytest
 
-from axtree_mcp.core.links import is_local, risk
+from axtree_mcp.core.links import is_local, risk, site_name
 from support import read_csv
 
 
@@ -50,3 +50,21 @@ def test_local_hosts(host: str):
 )  # fmt: skip
 def test_public_hosts(host: str):
     assert not is_local(host)
+
+
+@pytest.mark.parametrize(
+    ("url", "name"),
+    [
+        ("https://slack.com/", "slack"),
+        ("https://app.slack.com/client/T1", "slack"),
+        ("https://www.notion.so/page", "notion"),
+        ("https://news.example.co.uk/", "example"),
+        ("http://localhost:8080/", None),
+        ("http://192.168.1.4/", None),
+        ("http://8.8.8.8/", None),
+        ("https://intranet/", None),
+        ("not an address", None),
+    ],
+)
+def test_the_main_name_of_a_site(url: str, name: str | None):
+    assert site_name(url) == name

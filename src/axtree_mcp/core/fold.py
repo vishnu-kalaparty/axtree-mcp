@@ -1,9 +1,6 @@
-"""Shortens long outlines: runs of similar rows, and page regions that repeat on every page."""
-
-from collections.abc import Sequence
+"""Shortens long outlines: runs of similar rows."""
 
 MIN_RUN, HEAD, TAIL, MAX_SHAPE = 30, 10, 3, 6
-LANDMARKS = ("navigation", "footer", "complementary")  # repeat on every page of a site
 
 
 def kind(line: str) -> str:
@@ -40,25 +37,3 @@ def runs(lines: list[str]) -> list[str]:
             out.append(lines[i])
             i += 1
     return out
-
-
-def region_name(landmark: str) -> str | None:
-    return landmark if landmark in LANDMARKS else None
-
-
-def region_unchanged(seen: str | None, now: str) -> bool:
-    return bool(now) and seen == now
-
-
-def region_note(name: str, items: int) -> str:
-    return f"({name} unchanged, {items} items)"
-
-
-def replacing(lines: Sequence[str], folds: Sequence[tuple[range, str]]) -> list[str]:
-    """`lines` with each (range, note) replacing its lines; ranges ascending and apart."""
-    out: list[str] = []
-    i = 0
-    for r, note in folds:
-        out += [*lines[i : r.start], note]
-        i = r.stop
-    return out + list(lines[i:])

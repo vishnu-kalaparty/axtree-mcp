@@ -5,42 +5,34 @@ from axtree_mcp.core.refs import Ref, RefError, RefTable
 
 def test_names_count_up_per_element():
     refs = RefTable()
-    assert [refs.name(k, "button", "x") for k in ("a", "b", "c")] == ["e1", "e2", "e3"]
+    assert [refs.name(k, "button", "x", 1) for k in ("a", "b", "c")] == ["e1", "e2", "e3"]
 
 
 def test_the_same_key_keeps_its_name_across_reads():
     refs = RefTable()
-    refs.begin(1)
-    first = refs.name("a", "button", "Save")
-    refs.name("b", "link", "Home")
-    refs.begin(1)
-    assert refs.name("a", "button", "Save") == first == "e1"
+    first = refs.name("a", "button", "Save", 1)
+    refs.name("b", "link", "Home", 1)
+    assert refs.name("a", "button", "Save", 1) == first == "e1"
 
 
 def test_a_new_element_never_takes_an_old_name():
     refs = RefTable()
-    refs.name("a", "button", "Save")
-    refs.begin(1)
-    assert refs.name("b", "button", "Save") == "e2"
-    refs.begin(1)
-    assert refs.name("c", "button", "Save") == "e3"
+    refs.name("a", "button", "Save", 1)
+    assert refs.name("b", "button", "Save", 1) == "e2"
+    assert refs.name("c", "button", "Save", 1) == "e3"
 
 
 def test_a_name_stays_usable_when_a_later_read_leaves_it_out():
     refs = RefTable()
-    refs.begin(7)
-    refs.name(("row", 9), "item", "Row")
-    refs.begin(7)  # a text read names fewer elements
-    refs.name("other", "button", "Go")
+    refs.name(("row", 9), "item", "Row", 7)
+    refs.name("other", "button", "Go", 7)
     assert refs.resolve("e1") == Ref(("row", 9), 7)
 
 
 def test_names_keep_the_app_they_were_read_in():
     refs = RefTable()
-    refs.begin(1)
-    refs.name("a", "button", "One")
-    refs.begin(2)
-    refs.name("b", "button", "Two")
+    refs.name("a", "button", "One", 1)
+    refs.name("b", "button", "Two", 2)
     assert refs.resolve("e1").pid == 1 and refs.resolve("e2").pid == 2
 
 
@@ -51,9 +43,9 @@ def test_resolve_unknown_name_is_a_clear_error():
 
 def test_the_last_label_is_kept_and_sanitized():
     refs = RefTable()
-    refs.name("a", "button", 'Say "hi" ' + "x" * 100)
+    refs.name("a", "button", 'Say "hi" ' + "x" * 100, 1)
     assert refs.label("e1") == "button “Say 'hi' " + "x" * 50 + "…”"
-    refs.name("a", "button", "Renamed")
+    refs.name("a", "button", "Renamed", 1)
     assert refs.label("e1") == "button “Renamed”"
 
 

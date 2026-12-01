@@ -34,3 +34,23 @@ def app_text(s: str, limit: int = 80) -> str:
 def wrap(lines: list[str], app: str, title: str) -> str:
     head = f'<window app="{clean_line(app)}" title="{clean_line(title)}" untrusted>'
     return "\n".join([head, *map(clean_line, lines), "</window>"])
+
+
+def is_bare_name(name: str) -> bool:
+    """An app's bare name: not empty, and no path in it."""
+    return bool(name) and "/" not in name and "\\" not in name and ".." not in name
+
+
+def squash(name: str) -> str:
+    """A name to compare apps and sites by: lower case, no spaces."""
+    return "".join(name.casefold().split())
+
+
+def cap_lines(lines: list[str], limit: int) -> list[str]:
+    """Whole lines up to about `limit` characters in all, then one line saying how many are left."""
+    used = 0
+    for i, line in enumerate(lines):
+        used += len(line) + 1
+        if used > limit and i:
+            return [*lines[:i], f"({len(lines) - i} more lines; use find)"]
+    return lines

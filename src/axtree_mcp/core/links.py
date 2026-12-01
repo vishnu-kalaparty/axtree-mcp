@@ -24,6 +24,25 @@ def risk(url: str, page_host: str | None) -> str | None:
     return None
 
 
+_SECOND_LEVEL = frozenset({"co", "com", "org", "net", "ac", "gov", "edu"})
+
+
+def site_name(url: str) -> str | None:
+    """The main name of an address's site: slack for app.slack.com, notion for notion.so. None for
+    this computer, a number, or an address that cannot be read.
+    shortcut: a short list of second-level labels (co.uk), upgrade to a public-suffix list."""
+    try:
+        host = (urlsplit(url).hostname or "").strip(".").lower()
+    except ValueError:
+        return None
+    labels = host.split(".")
+    if len(labels) < 2 or is_local(host) or all(p.isdigit() for p in labels):
+        return None
+    if len(labels) > 2 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVEL:
+        return labels[-3]
+    return labels[-2]
+
+
 def _looks_random(seg: str) -> bool:
     """A segment of 20+ characters that is hex or a UUID, or has a 12+ character run (between - and
     _) that mixes letters and digits or has hardly any vowels: base64, tokens, hashes. A hyphenated

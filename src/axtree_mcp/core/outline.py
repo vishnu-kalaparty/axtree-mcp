@@ -14,6 +14,7 @@ from axtree_mcp.core.text import clean_line
 
 _PRESSABLE = {Role.BUTTON, Role.CHECKBOX, Role.RADIO, Role.TAB, Role.POPUP, Role.DISCLOSURE}
 CAP = 200  # characters of a name or value in a line; a field keeps 80 or 600
+TEXT_CAP = 1000  # characters of one line of page text, in mode text
 _SHOWN = ("on", "off", "mixed", "selected", "expanded", "disabled", "submenu")
 _SAID = {"submenu": "has submenu"}
 
@@ -22,7 +23,11 @@ _SAID = {"submenu": "has submenu"}
 class Outline:
     lines: list[str] = field(default_factory=list)
     omitted: int = 0  # elements left out because they are outside the window
-    has_secure_field: bool = False
+
+
+def cut(s: str, n: int) -> str:
+    """At most `n` characters; a cut ends with an ellipsis, so it is never taken for the whole."""
+    return s if len(s) <= n else s[: n - 1].rstrip() + "\u2026"
 
 
 def outline(
@@ -35,22 +40,21 @@ def outline(
 ) -> Outline:
     """One read. `text` adds static text and cell values, and drops groups, images and rows; it
     starts at the web page when there is one, unless `whole` asks for the whole window."""
-    refs.begin(pid)
     out = Outline()
     if (
         text and not whole
     ):  # tabs and toolbars are not content: start at the web page when there is one
         root = next((e for e in _walk(root) if e.role is Role.WEB), root)
 
-    def add(*parts: str, wide: bool = False) -> None:
-        cut = [p if wide else p[:CAP] for p in parts if p]  # a name or value is cut at 200
-        line = clean_line(" ".join(cut))
+    def add(*parts: str, wide: bool = False, cap: int = CAP) -> None:
+        shown = [p if wide else cut(p, cap) for p in parts if p]  # a name or value is cut
+        line = clean_line(" ".join(shown))
         if line and (not out.lines or out.lines[-1] != line):
             out.lines.append(line)
 
     def head(el: Element, kind: str, label: str, show: bool = False) -> str:
-        label = label[:CAP]
-        ref = refs.name(el.key, kind, label) if el.key is not None else ""
+        label = cut(label, CAP)
+        ref = refs.name(el.key, kind, label, pid) if el.key is not None else ""
         return "[" + " ".join(p for p in (kind, ref, label if show else "") if p) + "]"
 
     def walk(el: Element, web: bool = False, in_list: bool = False) -> None:
@@ -59,18 +63,17 @@ def outline(
             out.omitted += _count(el)
             return
         if is_secret(el):  # never read, and nothing to press
-            out.has_secure_field = True
             add("[secure field]", el.name, "(not read; the user types it)")
             return
         role, name, value = el.role, el.name, el.value
         shown = [_SAID.get(s, s) for s in _SHOWN if s in el.states]
         note = f"({', '.join(shown)})" if shown else ""
-        label = name or _collect(el.children)
+        label = name or collect(el.children)
         if role is Role.TEXT:
             if in_list and value and el.selectable:
-                add(head(el, "option", value), value[:80], note)
+                add(head(el, "option", value), cut(value, 80), note)
             elif text:
-                add(plain(value or name))
+                add(plain(value or name), cap=TEXT_CAP)
             return
         if role is Role.MENU_ITEM:  # separators have no label and no line
             if label:
@@ -92,7 +95,7 @@ def outline(
         if role is Role.FIELD:
             add(
                 head(el, "field", name or "field", bool(name)),
-                value[: 600 if text else 80],
+                cut(value, 600 if text else 80),
                 note,
                 wide=True,
             )
@@ -107,15 +110,15 @@ def outline(
         if role is Role.ROW:
             row = value or label
             if not text and row:
-                add(head(el, "item", row), row[:80], note)
+                add(head(el, "item", row), cut(row, 80), note)
                 if _says_it_all(el, row):
                     return
             elif text and value:
-                add(plain(value))
+                add(plain(value), cap=TEXT_CAP)
         elif role is Role.GROUP and not text and name:
-            add(head(el, "group", name), name[:80])
+            add(head(el, "group", name), cut(name, 80))
         elif role is Role.CELL and text and value:
-            add(plain(value))
+            add(plain(value), cap=TEXT_CAP)
         for child in el.children:
             walk(child, web, role is Role.LIST)
 
@@ -178,13 +181,13 @@ def _count(el: Element) -> int:
     return 1 + sum(_count(c) for c in el.children)
 
 
-def _collect(kids: list[Element], budget: int = 3) -> str:
+def collect(kids: list[Element], budget: int = 3) -> str:
     """The text inside an element, for a control whose own name is empty (web buttons)."""
     parts: list[str] = []
     for k in kids[:8]:
         if v := k.value or k.name:
             parts.append(v)
-        elif budget and (inner := _collect(k.children, budget - 1)):
+        elif budget and (inner := collect(k.children, budget - 1)):
             parts.append(inner)
     return " ".join(parts)
 
@@ -192,10 +195,10 @@ def _collect(kids: list[Element], budget: int = 3) -> str:
 def texts_of(el: Element) -> list[str]:
     """Every text a control exposes, for rating: its name, the other texts the backend gave, the
     text inside it, and its value unless it is a field."""
-    found = [el.name, *el.texts, _collect(el.children), "" if el.role is Role.FIELD else el.value]
+    found = [el.name, *el.texts, collect(el.children), "" if el.role is Role.FIELD else el.value]
     return list(dict.fromkeys(t for t in found if t))
 
 
 def label_of(el: Element) -> str:
     """What the control says: its own name, or the text inside it."""
-    return el.name or _collect(el.children)
+    return el.name or collect(el.children)
