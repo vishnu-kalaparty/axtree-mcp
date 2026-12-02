@@ -164,6 +164,17 @@ async def test_typing_into_a_browser_brings_it_forward_but_into_a_native_app_doe
     assert "Brought" not in native and activations(w, w.mail) == 0
 
 
+async def test_typing_into_an_app_that_reports_no_focus_behind_brings_it_forward_first():
+    w, _pid = browser_world(asleep=False)
+    w.fake.activate(w.term)
+    w.fake.no_focus_behind.add(w.mail)  # an app behind may report no focused element at all
+    async with session(w) as c:
+        n = await call(c, "ax_read", find="Subject", app="Mail")
+        typed = await call(c, "ax_act", ref=ref_of(n, "Subject"), action="type", text="hi")
+    assert typed.startswith("1. Done: type into Subject. Brought Mail to the front."), typed
+    assert activations(w, w.mail) == 1 and w.fake.count("type") == 1
+
+
 async def test_a_key_in_a_browser_brings_it_forward_but_not_in_a_native_app():
     w, pid = browser_world(asleep=False)
     w.fake.chromium.add(w.mail)

@@ -70,5 +70,7 @@ known gap: it must keep failing, and the test says so when it starts to pass.
 
 - Lines are at most 100 characters. `ruff format` sets the rest.
 - The `core` package imports only the standard library and itself. Anything that needs the operating system goes in a backend.
+- Never wait a fixed time. Wait for a condition with `core.settle.until`, or for state to hold still with `steady`; the deadline is only a safety net, and running out of it is reported, not ignored.
+- Decide what an element can do from the one role map and from what the element reports (settable attributes, its actions), then read the result back. No lists of role, app or browser names inside a tool.
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/): `feat`, `fix`, `perf`, `refactor`, `test` or `docs`, with a subject of at most 72 characters.
 - Report security problems privately, as `SECURITY.md` says.

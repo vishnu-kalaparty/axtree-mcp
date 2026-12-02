@@ -9,9 +9,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A Chromium page's slider is set by stepping it; it was focused and typed into, and the keys reached the field that still had focus.
 - A Chromium page's number field and date parts read as fields, so they take typing and a set value.
 - In a page, a set value types only into fields: a checkbox, button or list is refused, since keys aimed at one landed in the field that had focus.
-- In a page, focus is checked again after a moment before any key is sent: Chromium reports the new focus before its page has moved it.
 - A number field that reads back a number is reported done.
+- The thread that listens to an app's change notices ends when the app quits; one was left running for every app used.
+- A page's number field shows its value in a read; it came as a number and was dropped.
+- A search (`find`) reads past the limits that keep an ordinary read small, so a long table's later rows are found; the time limit still holds.
+- Setting a page field's text keeps all of the new text: the old text is selected through accessibility and the selection confirmed before any key goes. A select-all key was applied after the first keys, so a 17-character address became "m".
+- Every wait is on a condition: an opened app coming forward, a change from an app that sends no notices (shown as soon as it appears), a page's focus. No fixed pauses remain.
 - A menu or dialog open in a browser is no longer taken for a page with no tree.
+- Typing into an app behind other windows that reports no focused element brings it forward first, then types, instead of refusing at random. Keys are never sent without the app reporting the target in focus.
 
 ### Added
 

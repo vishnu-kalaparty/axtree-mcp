@@ -20,7 +20,6 @@ import datetime
 import re
 import statistics
 import struct
-import subprocess
 import sys
 import time
 import zlib
@@ -30,12 +29,12 @@ from mcp import Client, StdioServerParameters
 from mcp.types import ElicitResult
 
 from axtree_mcp.backends.macos import MacBackend, permission
+from evals.fixture import start_fixture
 from evals.tokens.encode import screenshot_tokens
 from evals.tokens.measure import commit
 
 HERE = Path(__file__).parent
 ROOT = HERE.parents[1]
-FIXTURE = ROOT / "tests" / "fixture_app" / "app.py"
 RUNS = 5
 COUNT_MODEL = "claude-opus-5-5"  # counts are model specific; this tokenizer counts the most
 LOOKS = 1 + 5  # one look at the start and one after each of the five steps
@@ -167,16 +166,8 @@ def main() -> None:
     count = ap.parse_args().count
     if sys.platform != "darwin" or not permission.granted():
         sys.exit("Needs macOS and the Accessibility permission for this terminal.")
-    proc = subprocess.Popen(
-        [sys.executable, str(FIXTURE)], stdout=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL
-    )
+    proc = start_fixture()
     try:
-        assert proc.stdout and proc.stdout.readline().strip() == "ready"
-        backend = MacBackend()
-        for _ in range(100):  # the page loads after the window
-            if "Web send" in repr(backend.read(proc.pid).root):
-                break
-            time.sleep(0.1)
         px, shot = window_tokens(proc.pid)
         step = [asyncio.run(task(proc.pid, False)) for _ in range(RUNS)]
         batch = [asyncio.run(task(proc.pid, True)) for _ in range(RUNS)]

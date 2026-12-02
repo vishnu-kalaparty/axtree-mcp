@@ -41,8 +41,11 @@ def page(title: str, body: str, script: str = "") -> str:
         f'<!doctype html><html><head><meta charset="utf-8"><title>{title}</title><style>'
         "body{font:16px -apple-system,sans-serif;margin:28px}label{display:block;margin:10px 0 3px}"
         "</style></head><body>" + body + "<script>const $ = (id) => document.getElementById(id);"
-        'const post = (data) => fetch("/send", {method: "POST", headers: {"Content-Type": '
-        '"application/json"}, body: JSON.stringify(data)});' + script + "</script></body></html>"
+        "const post = (data) => { window.__pending = (window.__pending || 0) + 1;"  # Page.idle
+        'fetch("/send", {method: "POST", headers: {"Content-Type": "application/json"},'
+        " body: JSON.stringify(data)}).finally(() => { window.__pending -= 1; }); };"
+        + script
+        + "</script></body></html>"
     )
 
 

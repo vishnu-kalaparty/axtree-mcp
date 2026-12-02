@@ -1,14 +1,14 @@
 """Does things to one element through its own actions. Nothing is ever retried: a call that reports
 an error may still have worked, and says so."""
 
-import time
 from typing import Any
 
-from axtree_mcp.backends.base import NO_OPEN, Outcome, Status
+from axtree_mcp.backends.base import NO_FOCUS, NO_OPEN, Outcome, Status
 from axtree_mcp.backends.macos import apps, ax, input, now, reader
 from axtree_mcp.core.outline import is_secret
-
-ROWS = {"AXRow", "AXCell", "AXOutlineRow"}
+from axtree_mcp.core.roles import Role
+from axtree_mcp.core.safety import PASSWORD_REFUSAL
+from axtree_mcp.core.settle import until
 
 
 def outcome(code: int, what: str) -> Outcome:
@@ -49,8 +49,8 @@ def _press(el: Any, names: list[str]) -> Outcome:
     for action in ("AXPress", "AXOpen"):
         if action in names:
             return outcome(ax.perform(el, action), "the press")
-    if ax.text(ax.attr(el, "AXRole")) in ROWS and ax.settable(el, "AXSelected"):
-        return outcome(ax.set_attr(el, "AXSelected", True), "selecting the row")
+    if ax.settable(el, "AXSelected"):  # a row, or anything else chosen by selecting it
+        return outcome(ax.set_attr(el, "AXSelected", True), "selecting it")
     pid, at = ax.pid_of(el), _centre(el)
     if pid is None or at is None or not apps.is_frontmost(pid):
         return Outcome(
@@ -63,26 +63,39 @@ def _press(el: Any, names: list[str]) -> Outcome:
 
 def _read_back(el: Any, wanted: str, wait: float = 0.5, web: bool = False) -> Outcome:
     """Key events are asynchronous: look for the text for up to half a second."""
-    end = time.monotonic() + wait
-    while True:
+
+    def there() -> bool:
         got = ax.attr(el, "AXValue")
-        if isinstance(got, str) and wanted in got:
-            return Outcome(Status.SENT)
-        if (
-            not isinstance(got, str)
-            and (n := ax.number(got)) is not None
-            and _same_number(n, wanted)
-        ):
-            return Outcome(Status.SENT)  # a number field reads back a number
-        if time.monotonic() >= end:
-            pid = ax.pid_of(el)
-            if web and pid is not None and not apps.is_frontmost(pid):
-                return Outcome(
-                    Status.MAYBE_SENT,
-                    "the keys did not reach the page: a browser page may need its window in front",
-                )
-            return Outcome(Status.MAYBE_SENT, "the text could not be read back from the field")
-        time.sleep(0.05)
+        if isinstance(got, str):
+            return wanted in got
+        n = ax.number(got)  # a number field reads back a number
+        return n is not None and _same_number(n, wanted)
+
+    if until(there, wait, 0.05):
+        return Outcome(Status.SENT)
+    pid = ax.pid_of(el)
+    if web and pid is not None and not apps.is_frontmost(pid):
+        return Outcome(
+            Status.MAYBE_SENT,
+            "the keys did not reach the page: a browser page may need its window in front",
+        )
+    return Outcome(Status.MAYBE_SENT, "the text could not be read back from the field")
+
+
+def _select_all(el: Any) -> str | None:
+    """Select the field's text so typing replaces it, and wait until the field reports the
+    selection. A select-all key was applied after keys sent behind it, so the start of the new
+    text was lost; the reported selection shows the app has taken it before any key goes."""
+    size = ax.number(ax.attr(el, "AXNumberOfCharacters"))
+    if size is None:
+        size = len(ax.text(ax.attr(el, "AXValue")).encode("utf-16-le")) // 2
+    if not size:
+        return None
+    whole = (0, int(size))
+    ax.select(el, *whole)
+    if until(lambda: ax.span(ax.attr(el, "AXSelectedTextRange")) == whole, 0.5):
+        return None
+    return "its text could not be selected to type over it"
 
 
 def _same_number(n: float, text: str) -> bool:
@@ -97,35 +110,21 @@ def _secret(el: Any) -> bool:
     return live is None or is_secret(live)
 
 
-WEB_SETTLE = 0.15  # a browser reports the new focus before its page has moved it
-
-
-def _focus_problem(el: Any, pid: int, web: bool = False) -> str | None:
-    """Why keys must not be sent: the element did not take focus. Keys go to the process, and
-    to whatever has focus in it, so the focused element must be the target and not a secret.
-    In a page the focus is checked again after a moment: Chromium reports it early, and keys
-    sent at once still reach the field that had focus before."""
+def _focus_problem(el: Any, pid: int) -> str | None:
+    """Why keys must not be sent: the app does not report the target as its focused element.
+    Keys go to the process and land wherever it has focus; an app behind other windows may
+    report no focus at all, and keys sent then can go astray (NO_FOCUS: bring it forward)."""
 
     def has_focus() -> bool:
         focused = ax.attr(ax.app_element(pid), "AXFocusedUIElement")
         return not isinstance(focused, ax.Failed | ax.Absent) and ax.Key(focused) == ax.Key(el)
 
-    end = time.monotonic() + 0.3
-    while True:
-        if has_focus():
-            if not web:
-                return None
-            time.sleep(WEB_SETTLE)
-            if has_focus():
-                return None
-        if time.monotonic() >= end:
-            return "the field did not take focus, so no keys were sent"
-        time.sleep(0.05)
+    return None if until(has_focus, 0.3, 0.05) else NO_FOCUS
 
 
 def _type(el: Any, text: str) -> Outcome:
     if _secret(el):
-        return Outcome(Status.NOT_SENT, "this is a password field, and the user types it")
+        return Outcome(Status.NOT_SENT, PASSWORD_REFUSAL)
     ax.set_attr(el, "AXFocused", True)
     pid = ax.pid_of(el)
     if pid is None:
@@ -137,7 +136,7 @@ def _type(el: Any, text: str) -> Outcome:
         if code not in ax.NOT_DONE:  # it may have worked: typing again could double it
             return outcome(code, "typing")
     web = _in_web(el)
-    if why := _focus_problem(el, pid, web):
+    if why := _focus_problem(el, pid):
         return Outcome(Status.NOT_SENT, why)
     input.type_text(pid, text)  # a page, or a field that refuses the write: key events
     return _read_back(el, text, web=web)
@@ -145,26 +144,27 @@ def _type(el: Any, text: str) -> Outcome:
 
 def _set_value(el: Any, text: str) -> Outcome:
     if _secret(el):
-        return Outcome(Status.NOT_SENT, "this is a password field, and the user types it")
+        return Outcome(Status.NOT_SENT, PASSWORD_REFUSAL)
     if not ax.settable(el, "AXValue"):
         return Outcome(Status.NOT_SENT, "the value of this element cannot be set")
     pid = ax.pid_of(el)
     role, web = ax.text(ax.attr(el, "AXRole")), _in_web(el)
-    # a page's incrementor is a number field or a date part, typed into like a field
-    slider = role == "AXSlider" or (role == "AXIncrementor" and not web)
+    kind = reader.kind_of(role, ax.text(ax.attr(el, "AXSubrole")), web)
+    slider = kind is Role.SLIDER
     if web and pid is not None and not slider:
         # keys aimed at anything but a field can land in the field that had focus before
-        if role == "AXPopUpButton":
+        if kind is Role.POPUP:
             # a Chromium page's list neither takes the value nor gives its open menu focus
             return Outcome(
                 Status.NOT_SENT, "a list in a page cannot be set from here: ask the user to choose"
             )
-        if role not in WEB_TYPED:
+        if kind is not Role.FIELD:
             return Outcome(Status.NOT_SENT, "this control takes press, not a value")
         ax.set_attr(el, "AXFocused", True)
-        if why := _focus_problem(el, pid, web=True):
+        if why := _focus_problem(el, pid):
             return Outcome(Status.NOT_SENT, why)
-        input.press(pid, "cmd+a")  # a field: select all, then type over it
+        if why := _select_all(el):
+            return Outcome(Status.NOT_SENT, why)
         input.type_text(pid, text)
         return _read_back(el, text, web=True)
     try:
@@ -185,7 +185,6 @@ def _set_value(el: Any, text: str) -> Outcome:
     )
 
 
-WEB_TYPED = {"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXIncrementor"}
 SLIDER_STEPS = 500  # shortcut: one action per step; a slider with more steps is left part way
 
 
@@ -201,11 +200,8 @@ def _step_to(el: Any, target: float) -> Outcome:
         code = ax.perform(el, "AXIncrement" if now < target else "AXDecrement")
         if code != ax.OK:
             return outcome(code, "moving the slider")
-        end = time.monotonic() + 0.3  # a page updates its value a moment later
+        until(lambda n=now: ax.number(ax.attr(el, "AXValue")) != n, 0.3)  # a page lags a moment
         after = ax.number(ax.attr(el, "AXValue"))
-        while after == now and time.monotonic() < end:
-            time.sleep(0.02)
-            after = ax.number(ax.attr(el, "AXValue"))
         if after is None or after == now or (after - target) * (now - target) < 0:
             got = "an unreadable value" if after is None else f"{after:g}"
             return Outcome(Status.MAYBE_SENT, f"the slider stopped at {got}, not {target:g}")

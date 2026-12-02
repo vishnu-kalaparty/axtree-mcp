@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Literal, NamedTuple
 
 from axtree_mcp.backends.base import (
+    NO_FOCUS,
     NO_OPEN,
     App,
     Outcome,
@@ -61,6 +62,7 @@ class FakeScreen:
         self.asleep: set[int] = set()  # their pages have built no tree yet
         self.cannot_wake: set[int] = set()
         self.stuck: set[int] = set()  # activate does nothing for these
+        self.no_focus_behind: set[int] = set()  # report no focus while behind, as some apps do
         self.woken: list[int] = []
         self.highlights: list[tuple[Frame, float]] = []  # the rings drawn
         self.highlight_ok = True  # False: the helper cannot start
@@ -151,7 +153,7 @@ class FakeScreen:
     def host_app(self) -> App | None:
         return self._windows[self.host_pid].app if self.host_pid in self._windows else None
 
-    def read(self, pid: int) -> Snapshot:
+    def read(self, pid: int, whole: bool = False) -> Snapshot:
         if pid in self._hung:
             raise Unresponsive(str(pid))
         self.reads += 1
@@ -194,6 +196,11 @@ class FakeScreen:
         when = self._fail.pop(key, None)
         if when == "before":
             return Outcome(Status.NOT_SENT, "scripted failure before acting")
+        if action in ("type", "set_value") and any(
+            p in self.no_focus_behind and not self.frontmost(p) and _has(w.root, key)
+            for p, w in self._windows.items()
+        ):
+            return Outcome(Status.NOT_SENT, NO_FOCUS)
         self._record(Call("perform", key, action, text))
         if action in ("type", "set_value"):
             el.value = text or ""
@@ -317,3 +324,7 @@ def _now(el: Element) -> Element:
 
 def _holds(root: Element, key: Hashable) -> bool:
     return any(e.key == key for e in _walk(root))
+
+
+def _has(root: Element, key: Hashable) -> bool:
+    return any(el.key == key for el in _walk(root))

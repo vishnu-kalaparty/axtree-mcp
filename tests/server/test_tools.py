@@ -401,14 +401,15 @@ async def test_a_read_that_hit_a_limit_says_so_and_counts_what_was_skipped():
     assert "the read stopped at its limits; 40 elements were not read." in out
 
 
-async def test_a_press_that_shows_no_change_looks_once_more_after_a_pause():
-    pauses: list[float] = []
-    w = world()
-    w.server = build(w.fake, Policy(), w.timer, sleep=pauses.append)
+async def test_a_change_made_with_no_notice_is_still_shown_once_it_appears():
+    w = world()  # the change lands while the server is looking, as with an app that sends none
+    w.server = build(
+        w.fake, Policy(), w.timer, sleep=lambda _s: w.fake.change("save", name="Saved")
+    )
     async with session(w) as c:
-        e = await call(c, "ax_read", find="Save")
+        e = await call(c, "ax_read", mode="outline")
         out = await call(c, "ax_act", ref=ref_of(e, "Save"), action="press")
-    assert out.endswith("No visible change.") and pauses == [0.25]
+    assert out.startswith("1. Done: press Save.") and "Saved" in out, out
 
 
 async def test_a_right_click_is_a_menu_action_not_a_pointer_event():
@@ -540,15 +541,13 @@ async def test_more_than_twelve_changed_text_lines_are_counted_not_shown():
     assert "Changed 19" in again  # the lines that were not shown are still news to the model
 
 
-async def test_a_press_that_changes_nothing_looks_twice_and_says_so():
-    pauses: list[float] = []
+async def test_a_press_that_changes_nothing_keeps_looking_for_a_moment_then_says_so():
     w = world()
-    w.server = build(w.fake, Policy(), w.timer, sleep=pauses.append)
     async with session(w) as c:
         e = await call(c, "ax_read", mode="outline")
         out = await call(c, "ax_act", ref=ref_of(e, "Save"), action="press")
     assert out == "1. Done: press Save.\nNo visible change."
-    assert pauses == [0.25] and w.fake.reads == 3  # before, after, and the second look
+    assert w.fake.reads > 3  # the read, then more than one look after the press
 
 
 def with_a_web_view(w) -> None:

@@ -99,6 +99,17 @@ def size(slot: Slot) -> tuple[float, float] | None:
     return (s.width, s.height) if s is not None else None
 
 
+def span(slot: Slot) -> tuple[int, int] | None:
+    """A text range as (start, length), in UTF-16 units as the API counts them."""
+    r = _unpack(slot, AS.kAXValueCFRangeType)
+    return (int(r[0]), int(r[1])) if r is not None else None
+
+
+def select(el: Any, start: int, length: int) -> int:
+    rng = AS.AXValueCreate(AS.kAXValueCFRangeType, AS.CFRangeMake(start, length))
+    return set_attr(el, "AXSelectedTextRange", rng)
+
+
 def text(slot: Slot) -> str:
     """The string in a slot, or "" when it holds none. Check Failed before relying on this."""
     return str(slot) if isinstance(slot, str) else ""

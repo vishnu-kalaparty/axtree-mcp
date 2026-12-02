@@ -6,7 +6,6 @@ whatever it changed when the server stops."""
 import atexit
 import os
 import signal
-import time
 from collections.abc import Callable
 from pathlib import Path
 from types import FrameType
@@ -15,6 +14,7 @@ from typing import Any
 from AppKit import NSRunningApplication
 
 from axtree_mcp.backends.macos import ax
+from axtree_mcp.core.settle import until
 
 FIRST_WAIT, SECOND_WAIT, STEP = 0.5, 4.0, 0.2
 _EUI = "AXEnhancedUserInterface"
@@ -63,13 +63,7 @@ class Waker:
 
     @staticmethod
     def _until(cond: Callable[[], bool], seconds: float) -> bool:
-        end = time.monotonic() + seconds
-        while True:
-            if cond():
-                return True
-            if time.monotonic() >= end:
-                return False
-            time.sleep(STEP)
+        return until(cond, seconds, STEP)
 
     def close(self) -> None:
         """Put every app back as it was. An app that already had it on is never turned off."""

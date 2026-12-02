@@ -2,7 +2,6 @@
 
 import os
 import sys
-import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 
@@ -13,6 +12,7 @@ from axtree_mcp.backends.base import App
 from axtree_mcp.backends.macos import MacBackend, apps, ax, permission
 from axtree_mcp.core.model import Element
 from axtree_mcp.core.roles import Role
+from axtree_mcp.core.settle import until
 from support import find  # noqa: F401
 
 
@@ -65,12 +65,7 @@ class Only(MacBackend):
 
 
 def wait(cond, seconds: float = 4.0) -> bool:
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        if cond():
-            return True
-        time.sleep(0.1)
-    return False
+    return until(cond, seconds)
 
 
 def ready_or_skip() -> None:
@@ -80,11 +75,11 @@ def ready_or_skip() -> None:
         pytest.skip("Accessibility is not granted to this process")
 
 
-def open_instance(flags: tuple[str, ...]) -> Iterator[Browser]:
+def open_instance(flags: tuple[str, ...], page: str = chromium.PAGE) -> Iterator[Browser]:
     ready_or_skip()
     ahead = apps._windows_front_to_back()
     before = ahead[0] if ahead else 0
-    with chromium.launch(flags) as inst:
+    with chromium.launch(flags, page=page) as inst:
         if inst is None:
             pytest.skip("neither Brave Browser nor Google Chrome could be started")
         backend = MacBackend()

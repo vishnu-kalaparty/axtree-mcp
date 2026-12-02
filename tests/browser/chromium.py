@@ -14,11 +14,15 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from axtree_mcp.core.settle import until
+
 PAGE = """<!doctype html><html><head><title>Guide page</title></head><body>
 <h1>Guide</h1>
 <p>The first paragraph of the article.</p>
 <a href="#more">Read more</a>
 <input id="who" type="text" aria-label="Web name" placeholder="Web name">
+<input type="number" aria-label="Seats" value="3">
+<input type="number" aria-label="Spare seats">
 <button onclick="bump()">Send</button>
 <button>Pay now</button>
 <button>Continue</button>
@@ -88,10 +92,7 @@ def stop(pid: int) -> None:
         for p in reversed(pids):
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.kill(p, sig)
-        end = time.monotonic() + 5
-        while time.monotonic() < end and any(_alive(p) for p in pids):
-            time.sleep(0.1)
-        if not any(_alive(p) for p in pids):
+        if until(lambda: not any(_alive(p) for p in pids), 5):
             return
 
 
@@ -134,12 +135,7 @@ def launch(
                  url or f"file://{file}"],
                 check=False, capture_output=True,
             )  # fmt: skip
-            for _ in range(100):
-                pid = find_main(profile)
-                if pid:
-                    break
-                time.sleep(0.1)
-            if pid:
+            if until(lambda: find_main(profile) is not None, 10) and (pid := find_main(profile)):
                 yield Instance(pid, name, profile, flags, started, port)
                 return
         yield None

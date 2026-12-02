@@ -2,7 +2,6 @@
 and the grader reads that. Filled through DevTools only, the toolset actions a model would send.
 Medium tier, opt in with --browser."""
 
-import time
 from collections.abc import Iterator
 
 import pytest
@@ -40,8 +39,8 @@ def centre(b: Browser, element_id: str) -> list[float]:
 
 
 def test_an_untouched_page_sends_nothing(page):
-    _b, form = page
-    time.sleep(0.5)
+    b, form = page
+    assert b.page.idle()
     assert form.sends == [] and not any(grade_page(form.sends).values())
 
 
@@ -57,5 +56,5 @@ def test_the_filled_form_posts_exactly_what_was_asked_once(page):
     now = int(b.page.eval("document.getElementById('quality').value"))
     s.run("key", {"text": "Right" if now < QUALITY else "Left", "repeat": abs(QUALITY - now)})
     s.run("left_click", {"coordinate": centre(b, "send")})
-    time.sleep(1)  # the page posts in the background
+    assert b.page.idle()  # every post the page started has reached the form server
     assert all(grade_page(form.sends).values()), form.sends

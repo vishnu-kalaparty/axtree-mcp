@@ -13,12 +13,12 @@ import argparse
 import asyncio
 import datetime
 import re
-import time
 from pathlib import Path
 
 from mcp import Client
 from mcp.types import ElicitResult
 
+from axtree_mcp.core.settle import steady
 from evals.agent.browser import Browser, FormServer
 from evals.task.measure import server
 from evals.tokens.measure import commit
@@ -75,6 +75,7 @@ CASES = [
     ("Name", "set_value", "Bob", {"name": "Bob"}),
     ("Notes", "set_value", "Two", {"notes": "Two"}),
     ("Count", "set_value", "7", {"count": "7"}),
+    ("Email", "set_value", "grace@example.com", {"email": "grace@example.com"}),
     ("Month Due", "type", "12012026", {"due": "2026-12-01"}),  # a date is typed part by part
     ("Month Due", "set_value", "12", None),  # one part alone leaves the date empty
     ("Quality", "set_value", "80", {"quality": "80"}),
@@ -136,8 +137,8 @@ async def sweep(b: Browser) -> list[tuple]:
     rows = []
     async with Client(server(b.pid, b.name, b.bundle), elicitation_callback=accept) as c:  # type: ignore[arg-type]
         for label, action, text, want in CASES:
-            b.page.send("Page.reload")
-            time.sleep(0.8)
+            if not b.page.reload("far"):
+                raise RuntimeError("the sweep page did not load again")
             b.page.eval("document.getElementById('canary').focus()")
             before = b.page.eval(STATE)
             r = await c.call_tool("ax_read", {"mode": "outline", "app": b.name})
@@ -150,8 +151,7 @@ async def sweep(b: Browser) -> list[tuple]:
             args = {"ref": ref, "action": action} | ({"text": text} if text is not None else {})
             r = await c.call_tool("ax_act", args)
             reply = "\n".join(x.text for x in r.content if hasattr(x, "text"))
-            time.sleep(0.4)
-            after = b.page.eval(STATE)
+            after, _held = steady(lambda: b.page.eval(STATE), 3.0)
             rows.append(
                 (label, action, reply.splitlines()[0][:70], *verdict(reply, want, before, after))
             )

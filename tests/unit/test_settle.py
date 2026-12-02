@@ -1,4 +1,4 @@
-from axtree_mcp.core.settle import Settle, decide
+from axtree_mcp.core.settle import Settle, decide, steady, until
 from support import every
 
 C, N, S = Settle.CHANGED, Settle.NO_CHANGE, Settle.STILL_CHANGING
@@ -28,3 +28,31 @@ def test_the_decision_table():
         ],
         _the_decision_table,
     )
+
+
+class Clock:
+    """Time that moves only when the code under test sleeps."""
+
+    def __init__(self) -> None:
+        self.t = 0.0
+
+    def now(self) -> float:
+        return self.t
+
+    def sleep(self, s: float) -> None:
+        self.t += s
+
+
+def test_until_returns_as_soon_as_the_condition_holds_and_false_at_the_deadline():
+    c = Clock()
+    assert until(lambda: c.t >= 0.1, 1.0, 0.02, c.now, c.sleep) and 0.1 <= c.t < 0.13
+    c = Clock()
+    assert not until(lambda: False, 0.5, 0.02, c.now, c.sleep) and 0.5 <= c.t < 0.53
+
+
+def test_steady_waits_until_two_looks_agree_and_says_when_it_never_did():
+    c = Clock()
+    values = iter([1, 2, 3, 3, 9])
+    assert steady(lambda: next(values), 1.0, 0.05, c.now, c.sleep) == (3, True)
+    c = Clock()
+    assert steady(lambda: c.t, 0.2, 0.05, c.now, c.sleep)[1] is False  # it never held still

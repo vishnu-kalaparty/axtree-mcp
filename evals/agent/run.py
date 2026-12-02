@@ -18,7 +18,6 @@ import asyncio
 import datetime
 import json
 import statistics
-import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
@@ -28,9 +27,10 @@ from anthropic import AsyncAnthropic
 from mcp import Client
 from mcp.types import ElicitResult
 
-from axtree_mcp.backends.macos import MacBackend, permission
+from axtree_mcp.backends.macos import permission
 from evals.agent.graders import grade_page, grade_window
-from evals.task.measure import FIXTURE, server
+from evals.fixture import settled_root, start_fixture
+from evals.task.measure import server
 from evals.tokens.measure import commit
 
 HERE = Path(__file__).parent
@@ -80,19 +80,6 @@ class Run:
     @property
     def ok(self) -> bool:
         return bool(self.checks) and all(self.checks.values())
-
-
-def start_fixture() -> subprocess.Popen:
-    proc = subprocess.Popen(
-        [sys.executable, str(FIXTURE)], stdout=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL
-    )
-    assert proc.stdout and proc.stdout.readline().strip() == "ready"
-    backend = MacBackend()
-    for _ in range(100):  # the page loads after the window
-        if "Web send" in repr(backend.read(proc.pid).root):
-            break
-        time.sleep(0.1)
-    return proc
 
 
 def form_prompt(setting: str) -> tuple[str, str]:
@@ -242,8 +229,7 @@ async def one_run(api: AsyncAnthropic, setting: str, arm: str, browser: str) -> 
                 run = await axtree_arm(api, setting, proc.pid)
             else:
                 run = await screenshot_arm(api, setting, Window(proc.pid))
-            time.sleep(0.5)  # let the window settle before reading it
-            run.checks = grade_window(MacBackend().read(proc.pid).root)
+            run.checks = grade_window(settled_root(proc.pid))
         finally:
             proc.terminate()
             proc.wait(5)
@@ -258,7 +244,7 @@ async def one_run(api: AsyncAnthropic, setting: str, arm: str, browser: str) -> 
             run = await axtree_arm(api, setting, b.pid, b.name, b.bundle)
         else:
             run = await screenshot_arm(api, setting, PageScreen(b.page))
-        time.sleep(1.0)  # the page posts the send in the background
+        b.page.idle()  # every post the page started has reached the form server
         run.checks, run.sent = grade_page(form.sends), list(form.sends)
     finally:
         if b:

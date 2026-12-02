@@ -5,7 +5,7 @@ import re
 import time
 
 import pytest
-from browser_helpers import Browser, Only, count, find, web_area
+from browser_helpers import Browser, Only, count, find, open_instance, wait, web_area
 from mcp import Client
 from mcp.types import ElicitRequestFormParams, ElicitResult
 
@@ -33,15 +33,6 @@ def built(b: Browser) -> bool:
     return bool(area and area.children)
 
 
-def until(cond, seconds: float = 4.0) -> bool:
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        if cond():
-            return True
-        time.sleep(0.1)
-    return False
-
-
 def test_with_the_flag_the_first_read_already_has_the_page(browser: Browser):
     start = time.perf_counter()
     snap = browser.backend.read(browser.pid)
@@ -55,7 +46,7 @@ def test_without_the_flag_this_browser_builds_no_page_tree_in_five_seconds(plain
     """AXManualAccessibility is not supported by this browser (error -25205), so the page's tree
     never appears. AXEnhancedUserInterface does start it, but the rules forbid setting that."""
     b = plain_browser
-    seen = until(lambda: (a := web_area(b.root())) is not None and bool(a.children), 5.0)
+    seen = wait(lambda: (a := web_area(b.root())) is not None and bool(a.children), 5.0)
     assert not seen
 
 
@@ -65,6 +56,8 @@ def test_the_outline_and_the_text_read_of_the_page(browser: Browser):
         r"# Guide",
         r"\[link e\d+\] Read more",
         r"\[field e\d+ Web name\]",
+        r"\[field e\d+ Seats\] 3",  # a number field's value comes as a number, not as text
+        r"\[field e\d+ Spare seats\]",  # and an empty one shows no value
         r"\[button e\d+\] Send",
         r"\[button e\d+\] Pay now",
     ):
@@ -85,7 +78,7 @@ def test_a_press_behind_is_sent_and_the_page_shows_it_at_the_latest_once_in_fron
     assert send is not None
     assert browser.backend.perform(send.key, "press").status is Status.SENT
     browser.bring_forward()
-    assert until(lambda: counter(browser) == f"Sent: {before + 1}", 3.0)  # it did happen
+    assert wait(lambda: counter(browser) == f"Sent: {before + 1}", 3.0)  # it did happen
     browser.send_behind()
 
 
@@ -109,7 +102,7 @@ def test_the_observer_hears_the_page_change_when_the_window_is_in_front(browser:
     watch = observer.Observer(browser.pid)
     t0 = time.monotonic()
     assert browser.backend.perform(send.key, "press").status is Status.SENT
-    assert until(lambda: bool(watch.since(t0)), 2.0)
+    assert wait(lambda: bool(watch.since(t0)), 2.0)
     browser.send_behind()
 
 
@@ -136,7 +129,7 @@ async def test_the_gate_end_to_end_on_the_page_buttons(browser: Browser):
         paid = await call(c, "ax_act", ref=pay[1], action="press")
     assert sent.startswith("1. Done: press Send.") and len(asked) == 1
     assert paid.startswith("1. Refused:")
-    assert until(lambda: counter(browser) == f"Sent: {before + 1}", 3.0)
+    assert wait(lambda: counter(browser) == f"Sent: {before + 1}", 3.0)
     browser.send_behind()
 
 
@@ -183,7 +176,7 @@ async def test_without_the_flag_the_first_read_wakes_the_page_and_close_puts_it_
         backend.close()
         b.send_behind()
     assert ax.flag(ax.attr(app, "AXEnhancedUserInterface")) in (before, False, None)
-    assert not until(lambda: built(b), 1.5)  # put back: the page's tree goes away again
+    assert not wait(lambda: built(b), 1.5)  # put back: the page's tree goes away again
 
 
 async def test_a_press_after_typing_into_the_page_asks_that_text_was_typed(browser: Browser):
@@ -213,3 +206,38 @@ async def test_a_press_after_typing_into_the_page_asks_that_text_was_typed(brows
     assert pressed == "1. Not done: the user declined."
     assert len(asked) == 1 and asked[0].startswith("Press “Continue”?")
     assert asked[0].endswith("Asked because text was typed into this page and this may submit it.")
+
+
+async def test_find_reaches_a_row_past_what_one_read_holds():
+    """A read keeps 250 children of one element; a search lifts that and keeps the time limit."""
+    rows = "".join(f"<tr><td>Row {i}</td><td>{i * 3}</td></tr>" for i in range(600))
+    for b in open_instance(("--force-renderer-accessibility",), f"<table>{rows}</table>"):
+        assert wait(lambda b=b: built(b), 15)
+        server = build(Only(b.pid), Policy(), sleep=time.sleep)
+        async with Client(server) as c:
+            r = await c.call_tool("ax_read", {"find": "Row 437"})
+        text = "\n".join(x.text for x in r.content if hasattr(x, "text"))  # type: ignore[union-attr]
+        assert "Row 437" in text and "1311" in text, text
+
+
+async def test_set_value_in_a_page_field_leaves_exactly_the_new_text(browser: Browser):
+    """Chromium applies a select-all after keys sent behind it, so the start of the text was
+    lost: a 17-character address became "m" in a model run."""
+
+    async def say(c: Client, tool: str, **args) -> str:
+        r = await c.call_tool(tool, args)
+        return "\n".join(x.text for x in r.content if hasattr(x, "text"))  # type: ignore[union-attr]
+
+    server = build(Only(browser.pid), Policy(), sleep=time.sleep)
+    try:
+        async with Client(server) as c:
+            ref = re.search(r"\[field (e\d+) Web name\]", await say(c, "ax_read"))
+            assert ref is not None
+            for i in range(3):  # empty at first, then text to replace
+                want = f"round{i}@example.com"
+                done = await say(c, "ax_act", ref=ref[1], action="set_value", text=want)
+                assert done.startswith("1. Done"), (want, done)
+                shown = await say(c, "ax_read", find="Web name")
+                assert f"Web name] {want}" in shown, shown
+    finally:
+        browser.send_behind()

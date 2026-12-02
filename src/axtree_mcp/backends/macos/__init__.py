@@ -103,12 +103,12 @@ class MacBackend:
         first = ax.items(ax.attr(app, "AXWindows"))[:1]
         return ax.text(ax.attr(first[0], "AXTitle")) if first else ""
 
-    def read(self, pid: int) -> Snapshot:
+    def read(self, pid: int, whole: bool = False) -> Snapshot:
         self._watch(pid)  # notices from now on, so a later settle has something to go by
         if self._wake_allowed and self._waker.chromium_based(pid):
             self._waker.manual(pid)
         name = next((a.name for a in apps.running() if a.pid == pid), "")
-        return reader.read(pid, name)
+        return reader.read(pid, name, whole)
 
     def focused(self, pid: int) -> Element | None:
         el = ax.attr(ax.app_element(pid), "AXFocusedUIElement")

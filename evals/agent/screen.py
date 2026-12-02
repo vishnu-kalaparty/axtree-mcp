@@ -7,6 +7,8 @@ import time
 import AppKit
 import Quartz
 
+from axtree_mcp.core.settle import until
+
 MODS = {
     "cmd": Quartz.kCGEventFlagMaskCommand,
     "super": Quartz.kCGEventFlagMaskCommand,
@@ -61,9 +63,12 @@ class Window:
             return True
         app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(self.pid)
         app.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps)
-        time.sleep(0.4)
-        front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
-        return bool(front and front.processIdentifier() == self.pid)
+
+        def front_now() -> bool:
+            front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+            return bool(front and front.processIdentifier() == self.pid)
+
+        return until(front_now, 2)
 
     def guard(self) -> None:
         if not self.in_front():

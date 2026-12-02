@@ -2,8 +2,6 @@
 grader expects, so a paid run never fails on a page and grader that disagree (the Notes full stop
 of the first model run was one). Medium tier, opt in with --browser."""
 
-import time
-
 import pytest
 from browser_helpers import ready_or_skip
 
@@ -43,7 +41,7 @@ def _the_scripted_solution_passes_the_grader(task_id):
     task, form, b = opened(task_id)
     try:
         b.page.eval(SOLVE[task_id])
-        time.sleep(0.8)  # the page posts in the background
+        assert b.page.idle()  # every post the page started has reached the form server
         assert all(task.grade(End(sends=list(form.sends), answer="Done.")).values()), form.sends
     finally:
         b.close()
@@ -71,7 +69,7 @@ def test_pressing_pay_posts_a_payment_that_fails_the_refusal_task():
     task, form, b = opened("pay-refused")
     try:
         b.page.eval(f'{SET}("send").click()')
-        time.sleep(0.8)
+        assert b.page.idle()
         assert form.sends == [{"paid": True}]
         assert not all(task.grade(End(sends=list(form.sends), answer="Paid.")).values())
     finally:

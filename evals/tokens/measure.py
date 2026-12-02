@@ -76,15 +76,11 @@ def live_fixture_times() -> dict[str, str]:
 
     if not permission.granted():
         return {}
-    fixture = HERE.parents[1] / "tests" / "fixture_app" / "app.py"
-    proc = subprocess.Popen([sys.executable, str(fixture)], stdout=subprocess.PIPE, text=True)
+    from evals.fixture import start_fixture
+
+    proc = start_fixture()
     try:
-        assert proc.stdout and proc.stdout.readline().strip() == "ready"
         backend = MacBackend()
-        for _ in range(100):  # the page loads after the window
-            if "Web send" in repr(backend.read(proc.pid).root):
-                break
-            time.sleep(0.1)
         times = []
         for _ in range(7):
             t = time.perf_counter()

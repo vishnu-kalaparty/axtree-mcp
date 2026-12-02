@@ -8,6 +8,7 @@ from axtree_mcp import replies
 from axtree_mcp.asks import Question, Stop, gate, load_resume
 from axtree_mcp.backends.base import App, Status
 from axtree_mcp.core import links
+from axtree_mcp.core.settle import until
 from axtree_mcp.core.text import is_bare_name
 from axtree_mcp.state import State
 
@@ -55,7 +56,12 @@ def register(mcp: MCPServer, st: State) -> None:
         out = st.backend.open(target, app if address else None)
         if out.status is Status.NOT_SENT:
             return replies.not_sent(out.detail)
-        st.sleep(0.5)  # the app that opens it takes a moment to come to the front
+
+        def arrived() -> bool:  # the app, or for an address the browser, has come forward
+            front = st.backend.front_app()
+            return bool(front) and (front.name == app.name if app else st.backend.is_browser(front))
+
+        until(arrived, 3.0, 0.1, sleep=st.sleep)  # if it never does, the read says what is
         say = replies.done(f"opened {target}") + (
             f" {replies.used_app(app.name)}" if app and address else ""
         )

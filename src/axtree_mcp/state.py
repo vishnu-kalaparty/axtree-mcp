@@ -17,12 +17,14 @@ from axtree_mcp.core.menu import keep
 from axtree_mcp.core.model import Element
 from axtree_mcp.core.outline import has_page, outline
 from axtree_mcp.core.refs import Ref, RefError, RefTable
+from axtree_mcp.core.settle import until
 from axtree_mcp.core.text import cap_lines, wrap
 from axtree_mcp.policy import Policy
 
 Mode = Literal["outline", "text"]
 SELECTION_LIMIT = 4000
 REPLY_LIMIT = 20_000  # characters of one text-mode reply
+QUIET = 0.3  # seconds to look for a change an app announced with no notice
 LATE = 20.0  # seconds the user has before the host app comes forward, when it is held back
 
 
@@ -106,11 +108,11 @@ class State:
 
     def read(self, app: App, mode: Mode, find: str = "") -> Read:
         """Raises Unresponsive. A search looks at the whole tree, not only what is on screen."""
-        snap = self.backend.read(app.pid)
+        snap = self.backend.read(app.pid, whole=bool(find))
         notes: list[str] = []
         alone = snap.menu or snap.dialog  # read alone: a menu or dialog holds no page
         if not alone and not has_page(snap.root) and self.backend.chromium_based(app.pid):
-            snap, notes = self._wake(app, snap)
+            snap, notes = self._wake(app, snap, bool(find))
         if find:  # the whole tree, as outline and as text; a line holds every word
             out = outline(snap.root, self.refs, None, False, app.pid)
             body = outline(snap.root, self.refs, None, True, app.pid, whole=True)
@@ -166,13 +168,13 @@ class State:
             lines = cap_lines(lines, REPLY_LIMIT)
         return self._wrap(r, lines, find=bool(find))
 
-    def _wake(self, app: App, snap: Snapshot) -> tuple[Snapshot, list[str]]:
+    def _wake(self, app: App, snap: Snapshot, whole: bool) -> tuple[Snapshot, list[str]]:
         """A Chromium-based app whose pages have built no tree: ask it to, once per app."""
         if self.policy.no_browser_wake or app.pid in self._woken:
             return snap, [replies.HINT]
         self._woken.add(app.pid)
         if self.backend.wake(app.pid):
-            fresh = self.backend.read(app.pid)
+            fresh = self.backend.read(app.pid, whole)
             if has_page(fresh.root):
                 self._owed.append(replies.WOKE.format(app=app.name))
                 return fresh, []
@@ -184,10 +186,8 @@ class State:
         if self.backend.frontmost(app.pid):
             return True, ""
         self.backend.activate(app.pid)
-        for _ in range(10):
-            if self.backend.frontmost(app.pid):
-                return True, f"Brought {app.name} to the front."
-            self.sleep(0.1)
+        if until(lambda: self.backend.frontmost(app.pid), 1.0, 0.1, sleep=self.sleep):
+            return True, f"Brought {app.name} to the front."
         return False, f"{app.name} did not come to the front"
 
     def _wrap(
@@ -286,21 +286,24 @@ class State:
 
     def changes(self, app: App) -> str:
         """After an action: wait for the app to settle, read once, and say what changed: the
-        outline lines, or when only text changed, the text lines (at most 12). When nothing
-        changed, look once more after a pause: some apps send no change notices."""
+        outline lines, or when only text changed, the text lines (at most 12). Some apps send no
+        change notices, so with none the window is read until it shows a change, for a moment."""
         prior = {k: v for k, v in self.rendered.items() if k[0] == app.pid}
         self.backend.settle(app.pid, 2.0)
-        for look in range(2):
-            if look:
-                self.sleep(0.25)
-            try:
-                r = self.read(app, "outline")
-            except Unresponsive:
-                return replies.unresponsive(app.name)
+        seen: dict = {}
+
+        def changed() -> bool:
+            r = seen["r"] = self.read(app, "outline")
             before_o, before_t = prior.get((app.pid, r.kind), (None, None))
-            if after := after_action(before_o, r.outline, before_t, r.text):
-                break
-        else:
+            seen["after"] = after_action(before_o, r.outline, before_t, r.text)
+            return bool(seen["after"])
+
+        try:
+            moved = until(changed, QUIET, 0.1, sleep=self.sleep)
+        except Unresponsive:
+            return replies.unresponsive(app.name)
+        r, after = seen["r"], seen["after"]
+        if not moved:
             if self.backend.frontmost(app.pid):
                 return "No visible change."
             return replies.BEHIND.format(app=app.name)

@@ -105,7 +105,7 @@ def prepare(st: State, resume: Resume | None, combo: str, name: str | None) -> P
         return replies.refused(why)
     focused = st.backend.focused(app.pid)
     if focused is not None and is_secret(focused) and keys.types_text(combo):
-        return replies.refused("this is a password field, and the user types it")
+        return replies.refused(safety.PASSWORD_REFUSAL)
     if focused is not None and keys.is_bare_return(combo) and keys.opens_other_scheme(focused):
         return replies.not_sent("only http and https addresses can be opened")
     judged = judge(st, app, combo, focused)

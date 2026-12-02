@@ -1,7 +1,12 @@
 """When has an app finished changing? A pure decision over the times of its change notices."""
 
-from collections.abc import Sequence
+import math
+import time
+from collections.abc import Callable, Sequence
 from enum import StrEnum
+from typing import TypeVar
+
+T = TypeVar("T")
 
 
 class Settle(StrEnum):
@@ -22,3 +27,44 @@ def decide(
     if now - max(notices) >= quiet:
         return Settle.CHANGED
     return Settle.STILL_CHANGING if now >= timeout else None
+
+
+def until(
+    cond: Callable[[], bool],
+    seconds: float,
+    step: float = 0.02,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> bool:
+    """Wait for a condition, looking every step: True as soon as it holds, False once seconds have
+    passed without it. The deadline is a safety net; the caller says what a False means."""
+    end = clock() + seconds
+    for _ in range(math.ceil(seconds / step)):  # a fake sleep ends the wait by count
+        if cond():
+            return True
+        if clock() >= end:
+            return False
+        sleep(step)
+    return cond()
+
+
+def steady(
+    look: Callable[[], T],
+    seconds: float,
+    step: float = 0.05,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> tuple[T, bool]:
+    """Look until two looks in a row agree: for state that sends no notice when it changes.
+    Returns the last look and whether it held still before seconds ran out."""
+    end = clock() + seconds
+    last = look()
+    for _ in range(math.ceil(seconds / step)):
+        if clock() >= end:
+            break
+        sleep(step)
+        now = look()
+        if now == last:
+            return now, True
+        last = now
+    return last, False

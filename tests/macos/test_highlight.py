@@ -2,12 +2,22 @@
 """The ring helper: it starts, draws, exits by itself, and never changes who is in front."""
 
 import os
-import time
 
 import pytest
 from mac_helpers import Fixture
 
 from axtree_mcp.backends.macos import apps, highlight
+from axtree_mcp.core.settle import until
+
+
+def fully_up(pid: int) -> bool:
+    """A window of this process is on screen at full opacity."""
+    import Quartz
+
+    shown = Quartz.CGWindowListCopyWindowInfo(
+        Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID
+    )
+    return any(w["kCGWindowOwnerPID"] == pid and w.get("kCGWindowAlpha", 0) >= 0.99 for w in shown)
 
 
 def top_owner() -> int | None:
@@ -24,8 +34,7 @@ def test_the_helper_starts_draws_and_exits_and_the_front_app_is_unchanged(fixtur
     assert ring.poll() is None  # it is up
     during = top_owner()
     assert ring.wait(timeout=8) == 0  # and it leaves by itself
-    time.sleep(0.2)
-    assert before == during == top_owner()
+    assert before == during and until(lambda: top_owner() == before, 2)
 
 
 def test_a_helper_that_cannot_start_does_not_fail_the_caller(fixture: Fixture, monkeypatch):
@@ -41,12 +50,12 @@ def test_a_click_still_lands_while_the_blur_is_up_and_the_front_app_is_unchanged
     send = fixture.element("Send")
     assert send.frame is not None
     fixture.backend.activate(fixture.pid)
-    time.sleep(0.5)
+    assert until(lambda: fixture.backend.frontmost(fixture.pid), 2)
     before, count = top_owner(), fixture.counter()
     assert fixture.backend.visible(send.key, send.frame) is True  # in front, nothing covers it
     assert fixture.backend.highlight(send.frame, 1.5) is True
     ring = highlight._running[-1]
-    time.sleep(0.3)  # the blur is at or near its peak
+    assert until(lambda: fully_up(ring.pid), 2)  # the blur is at its peak
     x, y, w, h = send.frame
     fixture.backend.pointer(fixture.pid, "double_click", (x + w / 2, y + h / 2), send.key)
     assert top_owner() == before

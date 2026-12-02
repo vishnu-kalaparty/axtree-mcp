@@ -10,15 +10,17 @@ from axtree_mcp.backends.macos import ax
 from axtree_mcp.core.model import Element, Frame
 from axtree_mcp.core.roles import Role
 from axtree_mcp.core.safety import is_sensitive
+from axtree_mcp.core.settle import until
 from axtree_mcp.core.walkorder import priority
 
 DEPTH, CHILDREN, ELEMENTS, BUDGET = 50, 250, 2000, 3.0  # a read stops at the first of these
+WHOLE = 20_000  # a search's limit in place of CHILDREN and ELEMENTS; BUDGET still holds
 POLL, POLL_FOR = 0.1, 1.5  # a web area with no children yet: look again every 100 ms, for 1.5 s
 
 NAMES = [
     "AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXHelp", "AXIdentifier", "AXValue",
     "AXPlaceholderValue", "AXEnabled", "AXSelected", "AXExpanded", "AXFocused", "AXPosition",
-    "AXSize", "AXChildren", "AXMenuItemMarkChar",
+    "AXSize", "AXChildren", "AXMenuItemMarkChar", "AXVisibleRows",
 ]  # fmt: skip
 ROLES = {
     "AXButton": Role.BUTTON, "AXMenuButton": Role.BUTTON, "AXPopUpButton": Role.POPUP,
@@ -33,8 +35,15 @@ ROLES = {
     "AXMenuItem": Role.MENU_ITEM, "AXMenu": Role.MENU,
 }  # fmt: skip
 CHROME = {"AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"}
-TABLES = {"AXTable", "AXOutline", "AXList"}  # read the visible rows, not every child
 DIALOGS = {"AXDialog", "AXSystemDialog", "AXApplicationDialog", "AXApplicationAlertDialog"}
+
+
+def kind_of(role: str, sub: str, web: bool) -> Role:
+    """What a control is, from the one role map. In a page a stepper is a number field or a date
+    part, typed into like a field; in an app it is stepped like a slider."""
+    if web and role == "AXIncrementor":
+        return Role.FIELD
+    return role_of(role, sub)
 
 
 def role_of(role: str, sub: str) -> Role:
@@ -78,11 +87,11 @@ def make(el: Any, slots: list[ax.Slot], web: bool = False) -> tuple[Element, lis
         sz,
         kids,
         mark,
+        _rows,
     ) = slots
     failed = any(_broken(s) for s in (role, value, kids))
-    kind = role_of(ax.text(role), ax.text(sub))
-    if web and ax.text(role) == "AXIncrementor":  # a page's number field or date part: typed into
-        kind = Role.FIELD
+    kind = kind_of(ax.text(role), ax.text(sub), web)
+    stepper = ax.text(role) == "AXIncrementor"  # its value is a number, in an app or a page
     secure = "AXSecureTextField" in (role, sub)
     states: set[str] = set()
     num = ax.number(value)
@@ -105,7 +114,7 @@ def make(el: Any, slots: list[ax.Slot], web: bool = False) -> tuple[Element, lis
         if ax.items(kids):  # a submenu hangs below it
             states.add("submenu")
     shown = ax.text(value) if isinstance(value, str) else ""
-    if kind in (Role.SLIDER,) and num is not None:
+    if (kind is Role.SLIDER or stepper) and num is not None:
         shown = _num(num)
     if secure:
         states.add("secure")
@@ -149,21 +158,22 @@ class Walk:
     truncated: bool = False  # something was not read: a limit, or a failed read
     halted: bool = False  # a limit was reached: stop walking
     stop_at: int = DEPTH + 1  # do not read the children of elements this deep
+    children: int = CHILDREN  # of one element
+    elements: int = ELEMENTS
     notes: list[str] = field(default_factory=list)
 
     def stop(self) -> bool:
-        if self.count >= ELEMENTS or time.monotonic() > self.deadline:
+        if self.count >= self.elements or time.monotonic() > self.deadline:
             self.halted = self.truncated = True
         return self.halted
 
 
-def _children(el: Any, raw: list[Any], role: str) -> tuple[list[Any], int]:
-    """What to walk, and how many are not read. A table reads its visible rows only."""
-    if role in TABLES:
-        rows = ax.items(ax.attr(el, "AXVisibleRows"))
-        if rows:  # a context menu that is open hangs below the table as its last child
-            menu = [raw[-1]] if raw and ax.text(ax.attr(raw[-1], "AXRole")) == "AXMenu" else []
-            return [*rows, *menu], max(0, len(raw) - len(rows) - len(menu))
+def _children(raw: list[Any], visible: ax.Slot) -> tuple[list[Any], int]:
+    """What to walk, and how many are not read. An element that reports visible rows (a table,
+    an outline, a list) reads those only."""
+    if rows := ax.items(visible):
+        menu = [raw[-1]] if raw and ax.text(ax.attr(raw[-1], "AXRole")) == "AXMenu" else []
+        return [*rows, *menu], max(0, len(raw) - len(rows) - len(menu))
     return raw, 0
 
 
@@ -196,9 +206,9 @@ def read_tree(el: Any, depth: int, w: Walk, web: bool = False) -> Element | None
         return element
     if role == "AXWebArea" and not raw:
         raw = _wait_for_web(el)
-    kids, off = _children(el, raw, role)
+    kids, off = _children(raw, slots[-1])
     w.skipped += off
-    chosen = priority([ax.Key(k) in w.focus for k in kids], CHILDREN)
+    chosen = priority([ax.Key(k) in w.focus for k in kids], w.children)
     if len(chosen) < len(kids):
         w.skipped += len(kids) - len(chosen)
         w.truncated = True
@@ -226,13 +236,14 @@ def in_web(el: Any) -> bool:
 
 
 def _wait_for_web(el: Any) -> list[Any]:
-    end = time.monotonic() + POLL_FOR
-    while time.monotonic() < end:
-        kids = ax.items(ax.attr(el, "AXChildren"))
-        if kids:
-            return kids
-        time.sleep(POLL)
-    return []
+    kids: list[Any] = []
+
+    def built() -> bool:
+        kids[:] = ax.items(ax.attr(el, "AXChildren"))
+        return bool(kids)
+
+    until(built, POLL_FOR, POLL)
+    return kids
 
 
 def _focus_path(app: Any) -> list[Any]:
@@ -282,8 +293,9 @@ def _dialog(app: Any, window: Any, chain: list[Any]) -> Any | None:
     return next((k for k in ax.items(ax.attr(window, "AXChildren")) if is_dialog(k)), None)
 
 
-def read(pid: int, name: str = "") -> Snapshot:
-    """The whole tree of the app's window, or of the dialog in front of it. Raises Unresponsive."""
+def read(pid: int, name: str = "", whole: bool = False) -> Snapshot:
+    """The whole tree of the app's window, or of the dialog in front of it. Raises Unresponsive.
+    whole: a search, which reads past the count limits until the time limit."""
     app = ax.app_element(pid)
     windows = ax.attr(app, "AXWindows")
     hung = isinstance(windows, ax.Failed) and windows.code == ax.CANNOT_COMPLETE
@@ -299,6 +311,8 @@ def read(pid: int, name: str = "") -> Snapshot:
     dialog = _dialog(app, window, chain)
     root = dialog or window
     walk = Walk(time.monotonic() + BUDGET, set(), {ax.Key(e) for e in chain})
+    if whole:
+        walk.children = walk.elements = WHOLE
     tree = read_tree(root, 0, walk)
     if tree is None:
         raise Unresponsive(name or str(pid))

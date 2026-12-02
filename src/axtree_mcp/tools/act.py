@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from axtree_mcp import replies
 from axtree_mcp.asks import Question, Stop, gate, load_resume
-from axtree_mcp.backends.base import NO_OPEN, App, Outcome, Status
+from axtree_mcp.backends.base import NO_FOCUS, NO_OPEN, App, Outcome, Status
 from axtree_mcp.core import safety
 from axtree_mcp.core.model import Element
 from axtree_mcp.core.outline import is_secret, label_of, texts_of
@@ -79,9 +79,7 @@ def prepare(st: State, step: Step) -> Plan | str:
             return replies.not_sent("the element has no position to ring")
         return Plan(step, ref, app, live, label_of(live), False, "")
     if is_secret(live) and step.action in ("type", "set_value"):
-        return replies.refused("this is a password field, and the user types it") + st.ringed(
-            live, app
-        )
+        return replies.refused(safety.PASSWORD_REFUSAL) + st.ringed(live, app)
     texts = texts_of(live)
     if step.action == "type" and live.role is not Role.FIELD:
         return replies.not_sent("type goes only into a text field; this is not one")
@@ -168,12 +166,22 @@ def perform(st: State, plan: Plan) -> Outcome:
     if s.action == "double_click":  # its own open action first; the pointer only without one
         out = st.backend.perform(plan.ref.key, "double_click")
         return _click(st, plan) if (out.status, out.detail) == (Status.NOT_SENT, NO_OPEN) else out
-    if not (s.action in ("type", "set_value") and st.backend.chromium_based(pid)):
+    if s.action not in ("type", "set_value"):
         return st.backend.perform(plan.ref.key, s.action, s.text)
+    if st.backend.chromium_based(pid):  # its pages take keys only in front
+        return _in_front(st, plan)
+    out = st.backend.perform(plan.ref.key, s.action, s.text)
+    if (out.status, out.detail) == (Status.NOT_SENT, NO_FOCUS):  # an app behind may report none
+        return _in_front(st, plan)
+    return out
+
+
+def _in_front(st: State, plan: Plan) -> Outcome:
+    """Type with the app in front, and say it was brought there."""
     ok, said = st.bring_front(plan.app)
     if not ok:
         return Outcome(Status.NOT_SENT, said)
-    out = st.backend.perform(plan.ref.key, s.action, s.text)
+    out = st.backend.perform(plan.ref.key, plan.step.action, plan.step.text)
     return Outcome(out.status, out.detail or said) if out.status is Status.SENT else out
 
 

@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from websockets.sync.client import connect
 
+from axtree_mcp.core.settle import until
 from tests.browser import chromium
 
 # Dia hands a second launch to the copy already running, so it cannot be tested on its own profile
@@ -34,9 +35,11 @@ $("quality").oninput = () => { $("qv").value = $("quality").value; };
 let n = 0;
 $("send").onclick = () => {
   n += 1; $("sent").textContent = "Sent: " + n;
+  window.__pending = (window.__pending || 0) + 1;  // Page.idle waits for it to reach 0
   fetch("/send", {method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({name: $("name").value, notes: $("notes").value,
-      wrap: $("wrap").checked, quality: Number($("quality").value)})});
+      wrap: $("wrap").checked, quality: Number($("quality").value)})})
+    .finally(() => { window.__pending -= 1; });
 };
 </script></body></html>"""
 MAX_LONG_SIDE, MAX_PIXELS = 2576, 3_750_000
@@ -93,31 +96,25 @@ class Browser:
             self.close()
             raise RuntimeError(f"{BROWSERS[which]} did not start on a new profile")
         self.pid, self.name, self.bundle = inst.pid, inst.app, inst.bundle
-        page = None
-        for _ in range(100):
+        found: dict = {}
+
+        def listed() -> bool:
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=1) as r:
-                    page = next(
+                    found["page"] = next(
                         (t for t in json.load(r)
                          if t.get("type") == "page" and t.get("url", "").startswith(url)),
                         None,
                     )  # fmt: skip
-                if page:
-                    break
             except OSError:
-                pass
-            time.sleep(0.2)
-        if page is None:
+                return False
+            return found["page"] is not None
+
+        if not until(listed, 20, 0.2):
             self.close()
             raise RuntimeError("the browser started but its page never showed in DevTools")
-        self.page = Page(page["webSocketDebuggerUrl"])
-        for _ in range(50):  # the form is there once the document has loaded
-            if self.page.eval(
-                f"document.readyState === 'complete' && !!document.getElementById('{ready}')"
-            ):
-                break
-            time.sleep(0.2)
-        else:
+        self.page = Page(found["page"]["webSocketDebuggerUrl"])
+        if not self.page.ready(ready):
             self.close()
             raise RuntimeError("the form page did not load")
 
@@ -147,6 +144,23 @@ class Page:
                 if "error" in msg:
                     raise RuntimeError(msg["error"].get("message", "DevTools error"))
                 return msg.get("result", {})
+
+    def reload(self, element_id: str) -> bool:
+        """Reload and wait for the new document: the old one still reads complete."""
+        self.eval("window.__stale = true")
+        self.send("Page.reload")
+        js = "!window.__stale && document.readyState === 'complete'"
+        js += f" && !!document.getElementById('{element_id}')"
+        return until(lambda: bool(self.eval(js)), 10, 0.05)
+
+    def ready(self, element_id: str, seconds: float = 10) -> bool:
+        """The document has loaded and holds this element."""
+        js = f"document.readyState === 'complete' && !!document.getElementById('{element_id}')"
+        return until(lambda: bool(self.eval(js)), seconds, 0.05)
+
+    def idle(self, seconds: float = 10) -> bool:
+        """Every post the page started has finished, so a send is never lost to timing."""
+        return until(lambda: bool(self.eval("(window.__pending || 0) === 0")), seconds, 0.05)
 
     def eval(self, expr: str):
         got = self.send("Runtime.evaluate", expression=expr, returnByValue=True)

@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 MONEY_REFUSAL = "Payments and trades stay with the user."
+PASSWORD_REFUSAL = "this is a password field, and the user types it"
 
 # Cyrillic and Greek letters that look Latin, and curly quotes: code point, then the plain letter.
 _FOLD = {

@@ -4,20 +4,16 @@ Run on a Mac with the Accessibility permission. It starts the fixture itself and
 else:  uv run python -m evals.tokens.make_windows"""
 
 import json
-import subprocess
-import sys
-import time
 from dataclasses import replace
-from pathlib import Path
 
 from AppKit import NSScreen
 
 from axtree_mcp.backends.macos import MacBackend
 from axtree_mcp.core.model import Element
 from axtree_mcp.core.roles import Role
+from axtree_mcp.core.settle import until
+from evals.fixture import start_fixture
 from evals.tokens.encode import WINDOWS, element_to_dict
-
-FIXTURE = Path(__file__).parents[2] / "tests" / "fixture_app" / "app.py"
 
 
 def contains(el: Element, role: Role) -> bool:
@@ -85,15 +81,10 @@ def save(
 
 def main() -> None:
     scale = float(NSScreen.mainScreen().backingScaleFactor())
-    proc = subprocess.Popen([sys.executable, str(FIXTURE)], stdout=subprocess.PIPE, text=True)
+    proc = start_fixture()
     try:
-        assert proc.stdout and proc.stdout.readline().strip() == "ready"
         backend = MacBackend()
-        for _ in range(100):
-            root = backend.read(proc.pid).root
-            if find(root, "Web send"):
-                break
-            time.sleep(0.1)
+        root = backend.read(proc.pid).root
         WINDOWS.mkdir(parents=True, exist_ok=True)
         frame = root.frame or (0.0, 0.0, 0.0, 0.0)
         before = slices(root)
@@ -102,7 +93,7 @@ def main() -> None:
             table = table_of(root)
             el = table.children[2] if target.startswith("Row") and table else find(root, target)
             assert el is not None and backend.perform(el.key, "press").status.value == "sent"
-            time.sleep(0.4)
+            backend.settle(proc.pid, 2.0)  # the app's change notices, as the server waits
             after = slices(backend.read(proc.pid).root)[name]
             save(name, before[name], after, target, scale, frame)
             if target == "Wrap":
@@ -111,12 +102,12 @@ def main() -> None:
         opener = find(root, "Open sheet")
         assert opener is not None
         backend.perform(opener.key, "press")
-        time.sleep(0.6)
+        assert until(lambda: find(backend.read(proc.pid).root, "Close sheet") is not None, 3)
         sheet = backend.read(proc.pid)
         close = find(sheet.root, "Close sheet")
         assert close is not None
         backend.perform(close.key, "press")
-        time.sleep(0.6)
+        assert until(lambda: find(backend.read(proc.pid).root, "Close sheet") is None, 3)
         win = backend.read(proc.pid).root
         save("sheet", sheet.root, win, "Close sheet", scale, sheet.root.frame or frame)
     finally:

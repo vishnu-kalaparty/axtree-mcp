@@ -14,6 +14,9 @@ Point = tuple[float, float]
 
 
 NO_OPEN = "it has no open action"  # a double click needs the pointer instead
+# the app does not report the target as focused; an app behind may report no focus at all,
+# and in front it does, so the caller may bring it forward and try once more
+NO_FOCUS = "the field did not take focus, so no keys were sent"
 
 
 class Status(StrEnum):
@@ -69,8 +72,9 @@ class Backend(Protocol):
         """The app that launched this process, the one that holds the permission."""
         ...
 
-    def read(self, pid: int) -> Snapshot:
-        """The whole window. Raises Unresponsive when the app does not answer."""
+    def read(self, pid: int, whole: bool = False) -> Snapshot:
+        """The whole window. Raises Unresponsive when the app does not answer. whole: a search,
+        read past the count limits that keep an ordinary read small."""
         ...
 
     def menu(self, pid: int, deep: bool) -> Element:

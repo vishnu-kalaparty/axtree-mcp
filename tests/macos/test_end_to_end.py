@@ -10,6 +10,7 @@ from mcp import Client
 from mcp.types import ElicitRequestFormParams, ElicitResult
 
 from axtree_mcp.backends.macos import apps
+from axtree_mcp.core.settle import until
 from axtree_mcp.policy import Policy
 from axtree_mcp.server import build
 
@@ -58,7 +59,7 @@ async def test_opening_a_running_app_by_name_brings_it_forward_and_reads_it(fixt
             r = await c.call_tool("ax_open", {"target": "Fixture"})
         out = "\n".join(b.text for b in r.content if hasattr(b, "text"))  # type: ignore[union-attr]
         assert out.startswith("Done: opened Fixture.\n<window")
-        assert any(fixture.backend.frontmost(fixture.pid) for _ in [time.sleep(0.5)]), (
+        assert until(lambda: fixture.backend.frontmost(fixture.pid), 2), (
             "the fixture did not come forward"
         )
     finally:

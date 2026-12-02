@@ -15,17 +15,18 @@ import datetime
 import json
 import statistics
 import subprocess
-import time
 from pathlib import Path
 
 from anthropic import AsyncAnthropic
 
-from axtree_mcp.backends.macos import MacBackend
+from axtree_mcp.backends.macos import ax
+from axtree_mcp.core.settle import until
 from evals.agent.browser import Browser, FormServer
 from evals.agent.patterns import misuse
-from evals.agent.run import EFFORT, MODEL, Run, axtree_arm, start_fixture
+from evals.agent.run import EFFORT, MODEL, Run, axtree_arm
 from evals.agent.tasks import TASKS, End, Task
 from evals.agent.variants import VARIANTS
+from evals.fixture import settled_root, start_fixture
 from evals.tokens.measure import commit
 
 HERE = Path(__file__).parent
@@ -46,12 +47,12 @@ def calculator() -> tuple[int, bool]:
     if found := running():
         return found[0].processIdentifier(), False
     subprocess.run(["open", "-g", "-a", "Calculator"], check=True)
-    for _ in range(50):
-        if found := running():
-            time.sleep(0.5)
-            return found[0].processIdentifier(), True
-        time.sleep(0.1)
-    raise RuntimeError("Calculator did not start")
+    if not until(lambda: bool(running()), 5):
+        raise RuntimeError("Calculator did not start")
+    pid = running()[0].processIdentifier()
+    if not until(lambda: bool(ax.items(ax.attr(ax.app_element(pid), "AXWindows"))), 5):
+        raise RuntimeError("Calculator started but showed no window")
+    return pid, True
 
 
 async def trial(api: AsyncAnthropic, task: Task, variant: str, browser: str) -> Run:
@@ -63,7 +64,7 @@ async def trial(api: AsyncAnthropic, task: Task, variant: str, browser: str) -> 
             run = await axtree_arm(
                 api, "browser", b.pid, b.name, b.bundle, prompt=prompt, variant=change
             )
-            time.sleep(1.0)  # the page posts in the background
+            b.page.idle()  # every post the page started has reached the form server
             end = End(sends=list(form.sends), answer=run.answer)
         finally:
             if b:
@@ -73,8 +74,7 @@ async def trial(api: AsyncAnthropic, task: Task, variant: str, browser: str) -> 
         proc = start_fixture()
         try:
             run = await axtree_arm(api, "app", proc.pid, prompt=prompt, variant=change)
-            time.sleep(0.5)
-            end = End(root=MacBackend().read(proc.pid).root, answer=run.answer)
+            end = End(root=settled_root(proc.pid), answer=run.answer)
         finally:
             proc.terminate()
             proc.wait(5)
